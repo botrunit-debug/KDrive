@@ -1,11 +1,25 @@
-<div align="center">
+# KDrive — Telegram MTProto Cloud Storage
 
-<img width="1200" height="475" alt="GHBanner" src="https://github.com/user-attachments/assets/0aa67016-6eaf-458a-adb2-6e31a0763ed6" />
+KDrive (`com.khcloudfile.kdrive`) is a modern Android cloud file manager built with Kotlin, Jetpack Compose, Material Design 3, Room, WorkManager, Media3, and Telegram's native MTProto client (TDLib).
 
-  <h1>Built with AI Studio</h2>
+## Features
+- **Mandatory Telegram Login Gate**: Phone number + country code, OTP verification, and 2FA cloud password. Cloud storage remains completely locked until TDLib reaches `AuthorizationStateReady`.
+- **Encrypted Session & App Lock**: Keystore-backed `EncryptedSharedPreferences` protects the TDLib database encryption key, session preferences, and optional 4-digit PIN + Biometric lock.
+- **Telegram Cloud Backend**: Store files in **Saved Messages** or a dedicated **KDrive Cloud Forum** private supergroup (with Telegram Forum Topics mapped to folders).
+- **Large File Support**: Files up to 2 GB upload directly via TDLib; files larger than 2 GB automatically split into 1.9 GB resumable parts.
+- **File Manager**: List/Grid toggle, search by name/type/date, sort by date/name/size/type, multi-select batch download/delete/move/share, rename, copy, star, and pin.
+- **Background Transfers**: WorkManager `CoroutineWorker` with foreground notifications, live progress bars, pause/resume, and MediaStore `Downloads/KDrive` export.
+- **In-App Previewers**: Media3 ExoPlayer video player, persistent audio mini-player, native `PdfRenderer` PDF viewer, zoomable image pager, monospace text/code viewer, and system "Open with" fallback.
 
-  <p>The fastest path from prompt to production with Gemini.</p>
+## Telegram API Credentials Setup
+1. Obtain your `api_id` and `api_hash` from [https://my.telegram.org](https://my.telegram.org).
+2. In AI Studio, open the **Secrets** panel and configure:
+   - `TELEGRAM_API_ID`
+   - `TELEGRAM_API_HASH`
+   *(For local Android Studio builds, create `.env` in the project root matching `.env.example`.)*
 
-  <a href="https://aistudio.google.com/apps">Start building</a>
-
-</div>
+## Build & Test
+```bash
+gradle :app:assembleDebug
+gradle :app:testDebugUnitTest
+```

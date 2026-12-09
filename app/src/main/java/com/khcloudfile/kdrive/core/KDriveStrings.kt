@@ -1,0 +1,128 @@
+package com.khcloudfile.kdrive.core
+
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+
+@Immutable
+data class KDriveStrings(
+    val navHome: String = "Home",
+    val navFiles: String = "Files",
+    val navMessages: String = "Messages",
+    val navTransfers: String = "Transfers",
+    val navSettings: String = "Settings",
+    val searchFilesHint: String = "Search files, photos",
+    val upload: String = "Upload",
+    val folder: String = "Folder",
+    val sync: String = "Sync",
+    val folders: String = "Folders",
+    val library: String = "Library",
+    val onThisDevice: String = "On this device",
+    val recentInCloud: String = "Recent in cloud",
+    val activeTab: String = "Active",
+    val historyTab: String = "History",
+    val pauseAll: String = "Pause All",
+    val resumeAll: String = "Resume All",
+    val clearAllActive: String = "Clear All Active",
+    val clearHistory: String = "Clear History",
+    val settingsTitle: String = "Settings",
+    val accountSecuritySection: String = "Account & Security",
+    val transfersSyncSection: String = "Transfers & Sync",
+    val storageFilesSection: String = "Storage & Files",
+    val appearanceSection: String = "Appearance & UI",
+    val privacySection: String = "Privacy & Data",
+    val generalSection: String = "General Settings",
+    val aboutSection: String = "About & Feedback"
+)
+
+fun stringsForLanguage(language: AppLanguage): KDriveStrings = when (language) {
+    AppLanguage.EN -> KDriveStrings()
+    AppLanguage.BN -> KDriveStrings(
+        navHome = "হোম",
+        navFiles = "ফাইলস",
+        navMessages = "মেসেজ",
+        navTransfers = "ট্রান্সফার",
+        navSettings = "সেটিংস",
+        searchFilesHint = "ফাইল বা ছবি খুঁজুন",
+        upload = "আপলোড",
+        folder = "ফোল্ডার",
+        sync = "সিঙ্ক",
+        folders = "ফোল্ডারসমূহ",
+        library = "লাইব্রেরি",
+        onThisDevice = "এই ডিভাইসে",
+        recentInCloud = "ক্লাউডে সাম্প্রতিক",
+        activeTab = "সক্রিয়",
+        historyTab = "ইতিহাস",
+        pauseAll = "সব পজ",
+        resumeAll = "সব চালু",
+        clearAllActive = "সব সক্রিয় মুছুন",
+        clearHistory = "ইতিহাস মুছুন",
+        settingsTitle = "সেটিংস",
+        accountSecuritySection = "অ্যাকাউন্ট ও সিকিউরিটি",
+        transfersSyncSection = "ট্রান্সফার ও সিঙ্ক",
+        storageFilesSection = "স্টোরেজ ও ফাইল",
+        appearanceSection = "অ্যাপের লুক ও থিম",
+        privacySection = "প্রাইভেসি ও ডেটা",
+        generalSection = "জেনারেল সেটিংস",
+        aboutSection = "অ্যাপ সম্পর্কে"
+    )
+    AppLanguage.HI -> KDriveStrings(
+        navHome = "होम",
+        navFiles = "फ़ाइलें",
+        navMessages = "संदेश",
+        navTransfers = "ट्रांसफ़र",
+        navSettings = "सेटिंग्स",
+        searchFilesHint = "फ़ाइलें, फ़ोटो खोजें",
+        upload = "अपलोड",
+        folder = "फ़ोल्डर",
+        sync = "सिंक",
+        folders = "फ़ोल्डर्स",
+        library = "लाइब्रेरी",
+        onThisDevice = "इस डिवाइस पर",
+        recentInCloud = "क्लाउड में हालिया",
+        activeTab = "सक्रिय",
+        historyTab = "इतिहास",
+        pauseAll = "सभी रोकें",
+        resumeAll = "सभी चलाएं",
+        clearAllActive = "सक्रिय साफ़ करें",
+        clearHistory = "इतिहास साफ़ करें",
+        settingsTitle = "सेटिंग्स",
+        accountSecuritySection = "अकाउंट और सुरक्षा",
+        transfersSyncSection = "ट्रांसफ़र और सिंक",
+        storageFilesSection = "स्टोरेज और फ़ाइलें",
+        appearanceSection = "अपीयरेंस और UI",
+        privacySection = "प्राइवेसी और डेटा",
+        generalSection = "सामान्य सेटिंग्स",
+        aboutSection = "ऐप के बारे में"
+    )
+    AppLanguage.AR -> KDriveStrings(
+        navHome = "الرئيسية",
+        navFiles = "الملفات",
+        navMessages = "الرسائل",
+        navTransfers = "التحويلات",
+        navSettings = "الإعدادات",
+        searchFilesHint = "ابحث عن الملفات والصور",
+        upload = "رفع",
+        folder = "مجلد",
+        sync = "مزامنة",
+        folders = "المجلدات",
+        library = "المكتبة",
+        onThisDevice = "على هذا الجهاز",
+        recentInCloud = "الأحدث في السحابة",
+        activeTab = "نشط",
+        historyTab = "السجل",
+        pauseAll = "إيقاف الكل",
+        resumeAll = "استئناف الكل",
+        clearAllActive = "مسح النشطة",
+        clearHistory = "مسح السجل",
+        settingsTitle = "الإعدادات",
+        accountSecuritySection = "الحساب والأمان",
+        transfersSyncSection = "التحويلات والمزامنة",
+        storageFilesSection = "التخزين والملفات",
+        appearanceSection = "المظهر والواجهة",
+        privacySection = "الخصوصية والبيانات",
+        generalSection = "الإعدادات العامة",
+        aboutSection = "حول التطبيق"
+    )
+}
+
+val LocalKDriveStrings = staticCompositionLocalOf { KDriveStrings() }
