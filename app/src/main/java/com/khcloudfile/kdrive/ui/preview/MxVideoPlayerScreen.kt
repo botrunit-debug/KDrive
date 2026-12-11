@@ -121,6 +121,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -149,6 +150,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.drinkless.tdlib.TdApi
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 
 private enum class AspectMode(val label: String, val resizeMode: Int) {
@@ -170,7 +172,10 @@ fun MxVideoPlayerScreen(
     cs3Engine: Cs3StreamEngine,
     audioPlayerManager: AudioPlayerManager,
     onExplicitDownload: (CloudFileEntity) -> Unit,
-    onClose: () -> Unit
+    onClose: () -> Unit,
+    initialEpisodes: List<Cs3Episode> = emptyList(),
+    initialEpisodeIndex: Int = 0,
+    initialHeaders: Map<String, String> = emptyMap()
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
@@ -182,21 +187,33 @@ fun MxVideoPlayerScreen(
     val enabledShortcuts by sessionStore.enabledPlayerShortcuts.collectAsStateWithLifecycle()
 
     // Playlist & Episode state (Telegram video folder or CS3 episodes)
-    val initialPlaylist = remember(cloudFile.id, allFiles) {
-        cs3Engine.buildPlaylistFromFiles(cloudFile, allFiles)
+    val initialPlaylist = remember(cloudFile.id, allFiles, initialEpisodes) {
+        if (initialEpisodes.isNotEmpty()) {
+            initialEpisodes
+        } else {
+            cs3Engine.buildPlaylistFromFiles(cloudFile, allFiles)
+        }
     }
     var episodes by remember(initialPlaylist) { mutableStateOf(initialPlaylist) }
-    var activeEpisodeIndex by remember(initialPlaylist, cloudFile.id) {
+    var activeEpisodeIndex by remember(initialPlaylist, cloudFile.id, initialEpisodeIndex) {
         mutableIntStateOf(
-            initialPlaylist.indexOfFirst { it.cloudFile?.id == cloudFile.id }.coerceAtLeast(0)
+            if (initialEpisodes.isNotEmpty()) {
+                initialEpisodeIndex.coerceIn(0, (initialPlaylist.size - 1).coerceAtLeast(0))
+            } else {
+                initialPlaylist.indexOfFirst { it.cloudFile?.id == cloudFile.id }.coerceAtLeast(0)
+            }
         )
     }
     val activeEpisode = episodes.getOrNull(activeEpisodeIndex)
     val activeCloudFile = activeEpisode?.cloudFile ?: cloudFile
 
     // Network/CS3 override state (when playing CS3 or switching servers without losing playback time)
-    var networkStreamUrl by remember(activeEpisode?.id) { mutableStateOf(activeEpisode?.networkUrl) }
-    var networkStreamHeaders by remember(activeEpisode?.id) { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var networkStreamUrl by remember(activeEpisode?.id) {
+        mutableStateOf(activeEpisode?.networkUrl ?: activeEpisode?.servers?.firstOrNull()?.streamUrl?.takeIf { it.isNotBlank() })
+    }
+    var networkStreamHeaders by remember(activeEpisode?.id, initialHeaders) {
+        mutableStateOf(activeEpisode?.servers?.firstOrNull()?.headers?.ifEmpty { initialHeaders } ?: initialHeaders)
+    }
     var networkServers by remember(activeEpisode?.id) {
         mutableStateOf(activeEpisode?.servers.orEmpty())
     }
@@ -206,6 +223,9 @@ fun MxVideoPlayerScreen(
     var selectedQuality by remember { mutableStateOf(VideoQualityOption.AUTO) }
     var hasMultipleVideoVariants by remember(activeCloudFile.id) { mutableStateOf(false) }
     var decoderMode by remember { mutableStateOf(DecoderMode.HW) }
+    var forceSoftwareFallback by remember(activeCloudFile.id) { mutableStateOf(false) }
+    var forceLocalDownloadFallback by remember(activeCloudFile.id) { mutableStateOf(false) }
+    val effectiveDecoderMode = if (forceSoftwareFallback) DecoderMode.SW else decoderMode
 
     // Player HUD & Control state
     var controlsVisible by remember { mutableStateOf(true) }
@@ -217,6 +237,7 @@ fun MxVideoPlayerScreen(
     var bufferedPosMs by remember { mutableLongStateOf(0L) }
     var activeProxyUrl by remember { mutableStateOf<String?>(null) }
     var streamBytesLoaded by remember { mutableLongStateOf(0L) }
+    val directStreamBytesAtomic = remember { AtomicLong(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
     var aspectMode by remember { mutableStateOf(AspectMode.FIT) }
     var isLandscape by remember { mutableStateOf(false) }
@@ -356,18 +377,27 @@ fun MxVideoPlayerScreen(
         }
     }
 
-    val exoPlayer = remember {
+    val exoPlayer = remember(effectiveDecoderMode) {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                12_000, // minBufferMs — smoother continuous buffering
-                40_000, // maxBufferMs
-                1_000,  // bufferForPlaybackMs — fast start after 1s
-                2_000   // bufferForPlaybackAfterRebufferMs
+                10_000, // minBufferMs — smoother continuous buffering
+                45_000, // maxBufferMs
+                800,    // bufferForPlaybackMs — fast start for low & high quality streams
+                1_500   // bufferForPlaybackAfterRebufferMs
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
 
-        ExoPlayer.Builder(context)
+        val extMode = when (effectiveDecoderMode) {
+            DecoderMode.HW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+            DecoderMode.HW_PLUS -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+            DecoderMode.SW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        }
+        val renderersFactory = DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(extMode)
+
+        ExoPlayer.Builder(context, renderersFactory)
             .setTrackSelector(trackSelector)
             .setLoadControl(loadControl)
             .setAudioAttributes(
@@ -382,7 +412,7 @@ fun MxVideoPlayerScreen(
 
     // LoudnessEnhancer equalizer audio boost
     var loudnessEnhancer by remember { mutableStateOf<LoudnessEnhancer?>(null) }
-    LaunchedEffect(eqBoostMb) {
+    LaunchedEffect(exoPlayer, eqBoostMb) {
         if (eqBoostMb > 0) {
             runCatching {
                 val sid = exoPlayer.audioSessionId
@@ -415,12 +445,16 @@ fun MxVideoPlayerScreen(
         trackSelector.setParameters(builder)
     }
 
-    LaunchedEffect(loopEnabled) {
+    LaunchedEffect(exoPlayer, loopEnabled) {
         exoPlayer.repeatMode = if (loopEnabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
-    LaunchedEffect(isMuted) {
+    LaunchedEffect(exoPlayer, isMuted) {
         exoPlayer.volume = if (isMuted) 0f else 1f
+    }
+
+    LaunchedEffect(exoPlayer, playbackSpeed) {
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
     }
 
     // Sleep timer countdown
@@ -451,13 +485,15 @@ fun MxVideoPlayerScreen(
         onDispose { }
     }
 
-    // Load or Reload active stream into ExoPlayer (Local complete file -> TdLibLocalProxyServer -> Network/CS3 URL)
+    // Load or Reload active stream into ExoPlayer (Local complete file -> TdLibVideoDataSource -> Local Fallback -> Network/CS3 URL)
     LaunchedEffect(
+        exoPlayer,
         activeCloudFile.id,
         networkStreamUrl,
         activeServerId,
         subtitleUri,
-        retryNonce
+        retryNonce,
+        forceLocalDownloadFallback
     ) {
         playbackError = null
         isBuffering = true
@@ -476,17 +512,27 @@ fun MxVideoPlayerScreen(
 
         var targetUri: Uri
         var resolvedMime: String?
+        var resolvedEntityForStream: CloudFileEntity = activeCloudFile
         val headers = networkStreamHeaders
+        directStreamBytesAtomic.set(0L)
 
         val directNetUrl = networkStreamUrl
         if (!directNetUrl.isNullOrBlank()) {
             targetUri = Uri.parse(directNetUrl)
             resolvedMime = cs3Engine.inferStreamMimeType(directNetUrl)
+        } else if (activeCloudFile.localPath?.startsWith("content://", ignoreCase = true) == true) {
+            activeProxyUrl?.let { localProxyServer.unregisterStream(it) }
+            activeProxyUrl = null
+            targetUri = Uri.parse(activeCloudFile.localPath)
+            resolvedMime = null
         } else {
             var resolvedEntity = activeCloudFile
             var localComplete: File? = activeCloudFile.localPath?.let(::File)?.takeIf {
                 it.exists() && it.length() > 0L &&
-                    (activeCloudFile.sizeBytes <= 0L || it.length() >= activeCloudFile.sizeBytes)
+                    (activeCloudFile.telegramFileId <= 0 ||
+                        activeCloudFile.id.startsWith("transfer_") ||
+                        activeCloudFile.sizeBytes <= 0L ||
+                        it.length() >= activeCloudFile.sizeBytes)
             }
 
             if (localComplete == null) {
@@ -497,10 +543,29 @@ fun MxVideoPlayerScreen(
                         null
                     }
                     if ((f == null || (!f.local.isDownloadingCompleted && !f.local.canBeDownloaded)) &&
-                        activeCloudFile.remoteFileId.isNotBlank()
+                        activeCloudFile.remoteFileId.isNotBlank() &&
+                        !activeCloudFile.remoteFileId.startsWith("http", ignoreCase = true)
                     ) {
                         f = runCatching { tdLibManager.send(TdApi.GetRemoteFile(activeCloudFile.remoteFileId, null)) }
                             .getOrNull() ?: f
+                    }
+                    if ((f == null || f.id <= 0 || (!f.local.isDownloadingCompleted && !f.local.canBeDownloaded)) &&
+                        activeCloudFile.telegramChatId != 0L &&
+                        activeCloudFile.telegramMessageId > 0L
+                    ) {
+                        val msg = runCatching {
+                            tdLibManager.send(TdApi.GetMessage(activeCloudFile.telegramChatId, activeCloudFile.telegramMessageId))
+                        }.getOrNull()
+                        val refreshed = when (val content = msg?.content) {
+                            is TdApi.MessageVideo -> content.video.video
+                            is TdApi.MessageVideoNote -> content.videoNote.video
+                            is TdApi.MessageAnimation -> content.animation.animation
+                            is TdApi.MessageDocument -> content.document.document
+                            else -> null
+                        }
+                        if (refreshed != null && refreshed.id > 0) {
+                            f = refreshed
+                        }
                     }
                     f
                 }.getOrNull()
@@ -522,22 +587,31 @@ fun MxVideoPlayerScreen(
                     }
                 }
             }
+            if (localComplete == null && forceLocalDownloadFallback &&
+                !activeCloudFile.remoteFileId.startsWith("http", ignoreCase = true)
+            ) {
+                localComplete = storageRepository.ensureLocalFileForPreview(resolvedEntity).getOrNull()
+            }
+            resolvedEntityForStream = resolvedEntity
 
             activeProxyUrl?.let { localProxyServer.unregisterStream(it) }
+            activeProxyUrl = null
             if (localComplete != null) {
-                activeProxyUrl = null
                 targetUri = Uri.fromFile(localComplete)
-                resolvedMime = cs3Engine.inferStreamMimeType(localComplete!!.name)
+                resolvedMime = null // Let DefaultExtractorsFactory auto-sniff container header reliably
+            } else if (activeCloudFile.remoteFileId.startsWith("http://", ignoreCase = true) ||
+                activeCloudFile.remoteFileId.startsWith("https://", ignoreCase = true)
+            ) {
+                targetUri = Uri.parse(activeCloudFile.remoteFileId)
+                resolvedMime = cs3Engine.inferStreamMimeType(activeCloudFile.remoteFileId)
             } else {
-                val proxyUrl = localProxyServer.registerStream(resolvedEntity)
-                activeProxyUrl = proxyUrl
-                targetUri = Uri.parse(proxyUrl)
-                resolvedMime = cs3Engine.inferStreamMimeType(resolvedEntity.name)
+                targetUri = Uri.parse("tdlib://stream/${resolvedEntity.id}")
+                resolvedMime = null // Let DefaultExtractorsFactory auto-sniff container header reliably
             }
         }
 
         val itemBuilder = MediaItem.Builder().setUri(targetUri)
-        if (!resolvedMime.isNullOrBlank()) {
+        if (resolvedMime == MimeTypes.APPLICATION_M3U8) {
             itemBuilder.setMimeType(resolvedMime)
         }
         if (subtitleUri != null) {
@@ -561,12 +635,20 @@ fun MxVideoPlayerScreen(
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(12_000)
-            .setReadTimeoutMs(15_000)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(25_000)
             .apply {
                 if (headers.isNotEmpty()) setDefaultRequestProperties(headers)
             }
-        val dataSourceFactory = DefaultDataSource.Factory(context, httpFactory)
+        val baseFactory = DefaultDataSource.Factory(context, httpFactory)
+        val dataSourceFactory = TdLibVideoDataSource.RoutingFactory(
+            fallbackFactory = baseFactory,
+            tdLibManagerProvider = { tdLibManager },
+            cloudFileForUri = { resolvedEntityForStream },
+            onStreamStats = { streamedEnd, _ ->
+                directStreamBytesAtomic.updateAndGet { prev -> maxOf(prev, streamedEnd) }
+            }
+        )
 
         val mediaSource = if (resolvedMime == MimeTypes.APPLICATION_M3U8 ||
             targetUri.toString().contains(".m3u8", ignoreCase = true)
@@ -649,13 +731,28 @@ fun MxVideoPlayerScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                preservePositionOnReload = exoPlayer.currentPosition.coerceAtLeast(0L)
                 if (selectedQuality != VideoQualityOption.AUTO) {
-                    preservePositionOnReload = exoPlayer.currentPosition.coerceAtLeast(0L)
                     selectedQuality = VideoQualityOption.AUTO
                     playbackError = null
                     isBuffering = true
-                    showQuickHud("ASPECT", "Low quality unavailable · Playing original quality")
+                    showQuickHud("ASPECT", "Switching to Auto quality")
                     retryNonce++
+                    return
+                }
+                if (effectiveDecoderMode != DecoderMode.SW && !forceSoftwareFallback) {
+                    forceSoftwareFallback = true
+                    decoderMode = DecoderMode.SW
+                    playbackError = null
+                    isBuffering = true
+                    showQuickHud("ASPECT", "Switching to SW Decoder")
+                    return
+                }
+                if (networkStreamUrl.isNullOrBlank() && !forceLocalDownloadFallback) {
+                    forceLocalDownloadFallback = true
+                    playbackError = null
+                    isBuffering = true
+                    showQuickHud("ASPECT", "Buffering full video locally...")
                     return
                 }
                 isBuffering = false
@@ -669,7 +766,13 @@ fun MxVideoPlayerScreen(
         onDispose {
             exoPlayer.removeListener(listener)
             runCatching { loudnessEnhancer?.release() }
+            loudnessEnhancer = null
             exoPlayer.release()
+        }
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
             activeProxyUrl?.let { localProxyServer.unregisterStream(it) }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.let { win ->
@@ -699,9 +802,14 @@ fun MxVideoPlayerScreen(
             currentPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             if (exoPlayer.duration > 0L) durationMs = exoPlayer.duration
             bufferedPosMs = exoPlayer.bufferedPosition.coerceAtLeast(currentPosMs)
-            activeProxyUrl?.let { url ->
-                val served = localProxyServer.getBytesServed(url)
-                if (served > 0L) streamBytesLoaded = served
+            val directLoaded = directStreamBytesAtomic.get()
+            if (directLoaded > 0L) {
+                streamBytesLoaded = directLoaded
+            } else {
+                activeProxyUrl?.let { url ->
+                    val served = localProxyServer.getBytesServed(url)
+                    if (served > 0L) streamBytesLoaded = served
+                }
             }
             val a = abPointAMs
             val b = abPointBMs
@@ -1104,11 +1212,59 @@ fun MxVideoPlayerScreen(
                             )
                         }
 
-                        // Download Video Icon
+                        // Download Video / Audio Icon
                         IconButton(
                             onClick = {
+                                val activeUrl = networkStreamUrl?.takeIf { it.isNotBlank() }
+                                    ?: activeEpisode?.networkUrl?.takeIf { it.isNotBlank() }
+                                    ?: activeCloudFile.remoteFileId
+                                val targetFile = if (activeUrl.startsWith("http://", ignoreCase = true) ||
+                                    activeUrl.startsWith("https://", ignoreCase = true)
+                                ) {
+                                    val baseTitle = activeEpisode?.title?.takeIf { it.isNotBlank() }
+                                        ?: activeCloudFile.name
+                                    val cleanTitle = baseTitle
+                                        .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+                                        .replace(Regex("\\s+"), " ")
+                                        .trim()
+                                        .take(120)
+                                        .ifBlank { "watch_media" }
+                                    val urlExt = activeUrl
+                                        .substringBefore('?')
+                                        .substringBefore('#')
+                                        .substringAfterLast('.', "")
+                                        .lowercase()
+                                    val knownExts = setOf(
+                                        "mp4", "mkv", "webm", "mov", "avi", "m4v", "ts",
+                                        "mp3", "m4a", "ogg", "flac", "aac", "wav", "opus",
+                                        "m3u8", "pdf", "zip"
+                                    )
+                                    val existingExt = activeCloudFile.name.substringAfterLast('.', "").lowercase()
+                                    val finalExt = when {
+                                        urlExt in knownExts -> urlExt
+                                        existingExt in knownExts -> existingExt
+                                        else -> "mp4"
+                                    }
+                                    val resolvedName = if (cleanTitle.endsWith(".$finalExt", ignoreCase = true)) {
+                                        cleanTitle
+                                    } else {
+                                        "$cleanTitle.$finalExt"
+                                    }
+                                    val inferredMime = if (finalExt == "m3u8") {
+                                        "application/x-mpegURL"
+                                    } else {
+                                        Formatters.guessMimeType(resolvedName, activeCloudFile.mimeType)
+                                    }
+                                    activeCloudFile.copy(
+                                        name = resolvedName,
+                                        mimeType = inferredMime,
+                                        remoteFileId = activeUrl
+                                    )
+                                } else {
+                                    activeCloudFile
+                                }
                                 downloadTriggered = true
-                                onExplicitDownload(activeCloudFile)
+                                onExplicitDownload(targetFile)
                             },
                             modifier = Modifier.testTag("mx_player_download_top")
                         ) {

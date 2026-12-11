@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.drinkless.tdlib.TdApi
 import java.io.File
 import java.text.SimpleDateFormat
@@ -369,6 +371,9 @@ class MessagesRepository(
     private val _savedMessagesChatId = MutableStateFlow<Long?>(null)
     val savedMessagesChatId: StateFlow<Long?> = _savedMessagesChatId.asStateFlow()
 
+    private val _pinnedMessage = MutableStateFlow<ChatMessageUi?>(null)
+    val pinnedMessage: StateFlow<ChatMessageUi?> = _pinnedMessage.asStateFlow()
+
     private val userCache = ConcurrentHashMap<Long, TdApi.User>()
     private val supergroupCache = ConcurrentHashMap<Long, TdApi.Supergroup>()
     private val basicGroupCache = ConcurrentHashMap<Long, TdApi.BasicGroup>()
@@ -382,6 +387,8 @@ class MessagesRepository(
     private val mediaFileIdToMessages = ConcurrentHashMap<Int, Boolean>()
     private val pendingFileDownloads = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private val typingExpiryJobs = ConcurrentHashMap<Long, Job>()
+
+    private val syncMutex = Mutex()
 
     @Volatile
     private var lastSyncedAtMs: Long = 0L
@@ -441,7 +448,8 @@ class MessagesRepository(
                     }
                     is TdApi.UpdateChatPosition -> {
                         if (update.position.list is TdApi.ChatListMain && update.position.order > 0L) {
-                            if (chatDao.getById(update.chatId) == null) {
+                            val existing = chatDao.getById(update.chatId)
+                            if (existing == null || existing.lastMessageDateSec == 0 || existing.isPinned != update.position.isPinned) {
                                 runCatching { tdLibManager.send(TdApi.GetChat(update.chatId)) }
                                     .onSuccess { chatDao.upsert(buildChatEntity(it)) }
                             }
@@ -653,6 +661,26 @@ class MessagesRepository(
                     is TdApi.UpdateChatFolders -> {
                         handleChatFoldersUpdate(update.chatFolders)
                     }
+                    is TdApi.UpdateMessageIsPinned -> {
+                        if (_openChatId.value == update.chatId) {
+                            scope.launch {
+                                if (update.isPinned) {
+                                    loadPinnedMessageForChat(update.chatId, update.messageId)
+                                } else {
+                                    loadLatestPinnedMessageForChat(update.chatId)
+                                }
+                            }
+                        }
+                    }
+                    is TdApi.UpdateConnectionState -> {
+                        if (update.state is TdApi.ConnectionStateReady && tdLibManager.authState.value is TdAuthState.Ready) {
+                            syncChatsAsync(force = false)
+                            scope.launch { loadActiveStories() }
+                            _openChatId.value?.let { activeCid ->
+                                scope.launch { refreshOpenChatMessages(activeCid) }
+                            }
+                        }
+                    }
                     else -> Unit
                 }
             }
@@ -780,46 +808,67 @@ class MessagesRepository(
 
     suspend fun syncChats(force: Boolean = false) {
         if (tdLibManager.authState.value !is TdAuthState.Ready) return
-        val now = System.currentTimeMillis()
         val hasLocalChats = runCatching { chatDao.count() > 0 }.getOrDefault(false)
-        if (!force && hasLocalChats && now - lastSyncedAtMs < 15_000L && _isLoadingChats.value) return
-        lastSyncedAtMs = now
-        _isLoadingChats.value = true
+        val now = System.currentTimeMillis()
+        if (!force && hasLocalChats && now - lastSyncedAtMs < 15_000L) return
 
-        var loadedTopIds: List<Long> = emptyList()
-        runCatching {
-            // Fast first batch: load top 60 chats concurrently so All/Channels/Groups/Bots/Private render almost instantly
-            runCatching { tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 60)) }
-            var firstIds = tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 60)).chatIds
-            if (firstIds.isEmpty()) {
-                delay(700L)
-                runCatching { tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 60)) }
-                firstIds = tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 60)).chatIds
-            }
-            loadedTopIds = firstIds.toList()
-            fetchAndUpsertChatsParallel(loadedTopIds)
-            _isLoadingChats.value = false
+        syncMutex.withLock {
+            if (tdLibManager.authState.value !is TdAuthState.Ready) return
+            val currentNow = System.currentTimeMillis()
+            val currentHasLocal = runCatching { chatDao.count() > 0 }.getOrDefault(false)
+            if (!force && currentHasLocal && currentNow - lastSyncedAtMs < 15_000L) return
 
-            // Background backfill of deeper chat history (up to 200 chats) without blocking UI
-            runCatching { tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 150)) }
-            val allIds = tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 200)).chatIds
-            val firstSet = firstIds.toHashSet()
-            val remainingIds = allIds.filter { it !in firstSet }
-            if (remainingIds.isNotEmpty()) {
-                fetchAndUpsertChatsParallel(remainingIds)
-            }
-        }
-        _isLoadingChats.value = false
+            lastSyncedAtMs = currentNow
+            _isLoadingChats.value = true
 
-        if (loadedTopIds.isNotEmpty()) {
-            scope.launch {
-                preloadTopChatsMessages(loadedTopIds.take(15))
+            var loadedTopIds: List<Long> = emptyList()
+            try {
+                // Fast first batch: load top 80 chats concurrently so All/Channels/Groups/Bots/Private render immediately
+                runCatching { tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 80)) }
+                var firstIds = runCatching {
+                    tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 80)).chatIds
+                }.getOrDefault(longArrayOf())
+                if (firstIds.isEmpty()) {
+                    delay(500L)
+                    runCatching { tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 80)) }
+                    firstIds = runCatching {
+                        tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 80)).chatIds
+                    }.getOrDefault(longArrayOf())
+                }
+                loadedTopIds = firstIds.toList()
+                fetchAndUpsertChatsParallel(loadedTopIds)
+                _isLoadingChats.value = false
+
+                // Background backfill until TDLib returns 404 (all loaded) or up to 250 chats
+                repeat(4) {
+                    val loadedMore = runCatching {
+                        tdLibManager.send(TdApi.LoadChats(TdApi.ChatListMain(), 100))
+                        true
+                    }.getOrElse { false }
+                    if (!loadedMore) return@repeat
+                }
+                val allIds = runCatching {
+                    tdLibManager.send(TdApi.GetChats(TdApi.ChatListMain(), 250)).chatIds
+                }.getOrDefault(longArrayOf())
+                val firstSet = firstIds.toHashSet()
+                val remainingIds = allIds.filter { it !in firstSet }
+                if (remainingIds.isNotEmpty()) {
+                    fetchAndUpsertChatsParallel(remainingIds)
+                }
+            } finally {
+                _isLoadingChats.value = false
             }
-        }
-        if (_chatFolders.value.isNotEmpty()) {
-            scope.launch {
-                _chatFolders.value.take(5).forEach { folder ->
-                    loadChatsForFolder(folder.id)
+
+            if (loadedTopIds.isNotEmpty()) {
+                scope.launch {
+                    preloadTopChatsMessages(loadedTopIds.take(20))
+                }
+            }
+            if (_chatFolders.value.isNotEmpty()) {
+                scope.launch {
+                    _chatFolders.value.take(5).forEach { folder ->
+                        loadChatsForFolder(folder.id)
+                    }
                 }
             }
         }
@@ -1079,6 +1128,7 @@ class MessagesRepository(
         _activeReplyKeyboard.value = emptyList()
         _activeChannelRights.value = ChannelAdminRightsUi()
         _activeLinkedChatId.value = 0L
+        _pinnedMessage.value = null
 
         val cached = recentMessagesCache[chatId].orEmpty()
         _activeMessages.value = cached
@@ -1090,9 +1140,11 @@ class MessagesRepository(
             loadChatMetadataForConversation(chatId)
         }
 
+        var localCount = 0
         // Phase 1: Instant local DB read for sub-50ms render
         runCatching {
             val localHistory = tdLibManager.send(TdApi.GetChatHistory(chatId, 0L, 0, 50, true))
+            localCount = localHistory.messages.size
             if (localHistory.messages.isNotEmpty() && _openChatId.value == chatId) {
                 prefetchUsersForMessages(localHistory.messages)
                 updateReplyKeyboardFromMessages(localHistory.messages)
@@ -1106,7 +1158,11 @@ class MessagesRepository(
 
         // Phase 2: Server sync for newest group/channel/bot/private messages
         runCatching {
-            val serverHistory = tdLibManager.send(TdApi.GetChatHistory(chatId, 0L, 0, 60, false))
+            var serverHistory = tdLibManager.send(TdApi.GetChatHistory(chatId, 0L, 0, 60, false))
+            if (localCount == 0 && serverHistory.messages.isEmpty() && _openChatId.value == chatId) {
+                delay(350L)
+                serverHistory = tdLibManager.send(TdApi.GetChatHistory(chatId, 0L, 0, 60, false))
+            }
             if (_openChatId.value == chatId) {
                 prefetchUsersForMessages(serverHistory.messages)
                 updateReplyKeyboardFromMessages(serverHistory.messages)
@@ -1123,9 +1179,25 @@ class MessagesRepository(
         _isLoadingMessages.value = false
     }
 
+    private suspend fun refreshOpenChatMessages(chatId: Long) {
+        if (_openChatId.value != chatId || tdLibManager.authState.value !is TdAuthState.Ready) return
+        runCatching {
+            val serverHistory = tdLibManager.send(TdApi.GetChatHistory(chatId, 0L, 0, 60, false))
+            if (_openChatId.value == chatId && serverHistory.messages.isNotEmpty()) {
+                prefetchUsersForMessages(serverHistory.messages)
+                updateReplyKeyboardFromMessages(serverHistory.messages)
+                val mapped = mapMessagesParallel(serverHistory.messages)
+                _activeMessages.update { cur ->
+                    mergeMessages(cur, mapped).also { recentMessagesCache[chatId] = it }
+                }
+            }
+        }
+    }
+
     private suspend fun loadChatMetadataForConversation(chatId: Long) {
         val chat = runCatching { tdLibManager.send(TdApi.GetChat(chatId)) }.getOrNull() ?: return
         chatLastReadOutboxMap[chatId] = chat.lastReadOutboxMessageId
+        scope.launch { loadLatestPinnedMessageForChat(chatId) }
         when (val t = chat.type) {
             is TdApi.ChatTypePrivate -> {
                 val user = getUserCached(t.userId)
@@ -1279,6 +1351,7 @@ class MessagesRepository(
         _activeReplyKeyboard.value = emptyList()
         _activeLinkedChatId.value = 0L
         _activeWebAppSession.value = null
+        _pinnedMessage.value = null
         if (cid != null) {
             scope.launch {
                 sendChatAction(cid, TdApi.ChatActionCancel())
@@ -1352,7 +1425,59 @@ class MessagesRepository(
 
     suspend fun pinMessage(chatId: Long, messageId: Long): Result<Unit> = runCatching {
         tdLibManager.send(TdApi.PinChatMessage(chatId, messageId, false, false))
+        loadPinnedMessageForChat(chatId, messageId)
         Unit
+    }
+
+    suspend fun unpinMessage(chatId: Long, messageId: Long): Result<Unit> = runCatching {
+        tdLibManager.send(TdApi.UnpinChatMessage(chatId, messageId))
+        loadLatestPinnedMessageForChat(chatId)
+        Unit
+    }
+
+    private suspend fun loadLatestPinnedMessageForChat(chatId: Long) {
+        if (_openChatId.value != chatId) return
+        val res = runCatching {
+            tdLibManager.send(
+                TdApi.SearchChatMessages(
+                    chatId,
+                    null,
+                    "",
+                    null,
+                    0L,
+                    0,
+                    1,
+                    TdApi.SearchMessagesFilterPinned()
+                )
+            )
+        }.getOrNull()
+        if (_openChatId.value != chatId) return
+        val msg = res?.messages?.firstOrNull()
+        _pinnedMessage.value = msg?.let { mapMessageToUi(it) }
+    }
+
+    private suspend fun loadPinnedMessageForChat(chatId: Long, pinnedMsgId: Long) {
+        if (_openChatId.value != chatId) return
+        if (pinnedMsgId <= 0L) {
+            _pinnedMessage.value = null
+            return
+        }
+        val localMatch = _activeMessages.value.firstOrNull { it.id == pinnedMsgId }
+        if (localMatch != null) {
+            _pinnedMessage.value = localMatch
+            return
+        }
+        runCatching { tdLibManager.send(TdApi.GetMessage(chatId, pinnedMsgId)) }
+            .onSuccess { msg ->
+                if (_openChatId.value == chatId) {
+                    _pinnedMessage.value = mapMessageToUi(msg)
+                }
+            }
+            .onFailure {
+                if (_openChatId.value == chatId) {
+                    _pinnedMessage.value = null
+                }
+            }
     }
 
     suspend fun getMessageLink(chatId: Long, messageId: Long, fallbackChat: ChatEntity? = null): Result<String> = runCatching {
@@ -2769,20 +2894,41 @@ class MessagesRepository(
                     isFailed = isFailed
                 )
             }
-            is TdApi.MessageSticker -> ChatMessageUi(
-                id = msg.id,
-                chatId = msg.chatId,
-                senderId = sender.senderId,
-                senderName = sender.name,
-                senderInitials = sender.initials,
-                senderAvatarPath = sender.avatarPath,
-                isOutgoing = msg.isOutgoing,
-                dateSec = msg.date,
-                text = c.sticker.emoji.ifBlank { "Sticker" },
-                mediaType = MessageMediaType.STICKER,
-                isSending = isSending,
-                isFailed = isFailed
-            )
+            is TdApi.MessageSticker -> {
+                val stickerFile = c.sticker.sticker
+                val isStaticWebp = c.sticker.format is TdApi.StickerFormatWebp
+                val thumbFile = c.sticker.thumbnail?.file
+                val fullLocal = if (isStaticWebp) {
+                    stickerFile.local.path.takeIf { stickerFile.local.isDownloadingCompleted && File(it).exists() }
+                } else null
+                val thumbLocal = thumbFile?.local?.path?.takeIf {
+                    thumbFile.local.isDownloadingCompleted && File(it).exists()
+                }
+                if (isStaticWebp && fullLocal == null && stickerFile.id > 0) {
+                    triggerBackgroundMediaDownload(stickerFile.id)
+                } else if (thumbLocal == null && thumbFile != null && thumbFile.id > 0) {
+                    triggerBackgroundMediaDownload(thumbFile.id)
+                }
+                ChatMessageUi(
+                    id = msg.id,
+                    chatId = msg.chatId,
+                    senderId = sender.senderId,
+                    senderName = sender.name,
+                    senderInitials = sender.initials,
+                    senderAvatarPath = sender.avatarPath,
+                    isOutgoing = msg.isOutgoing,
+                    dateSec = msg.date,
+                    text = c.sticker.emoji.ifBlank { "Sticker" },
+                    mediaType = MessageMediaType.STICKER,
+                    tdFileId = if (isStaticWebp) stickerFile.id else (thumbFile?.id ?: 0),
+                    remoteFileId = stickerFile.remote?.id.orEmpty(),
+                    thumbFileId = thumbFile?.id ?: 0,
+                    localPath = fullLocal ?: thumbLocal,
+                    thumbnailPath = thumbLocal ?: fullLocal,
+                    isSending = isSending,
+                    isFailed = isFailed
+                )
+            }
             is TdApi.MessageCall -> {
                 val prefix = if (c.isVideo) "Video Call" else "Voice Call"
                 val detail = when (c.discardReason) {

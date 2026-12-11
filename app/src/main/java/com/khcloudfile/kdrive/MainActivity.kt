@@ -23,12 +23,14 @@ import com.khcloudfile.kdrive.ui.KDriveAppShell
 import com.khcloudfile.kdrive.ui.auth.AppLockScreen
 import com.khcloudfile.kdrive.ui.auth.AuthViewModel
 import com.khcloudfile.kdrive.ui.auth.TelegramLoginScreen
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsViewModel
 import com.khcloudfile.kdrive.ui.files.FilesViewModel
 import com.khcloudfile.kdrive.ui.home.HomeViewModel
 import com.khcloudfile.kdrive.ui.messages.MessagesViewModel
 import com.khcloudfile.kdrive.ui.settings.SettingsViewModel
 import com.khcloudfile.kdrive.ui.theme.KDriveTheme
 import com.khcloudfile.kdrive.ui.transfers.TransfersViewModel
+import com.khcloudfile.kdrive.ui.watch.WatchViewModel
 
 class MainActivity : FragmentActivity() {
 
@@ -54,6 +56,7 @@ class MainActivity : FragmentActivity() {
             val authUiState by authViewModel.uiState.collectAsStateWithLifecycle()
             val pendingAddAuthState by authViewModel.pendingAddAuthState.collectAsStateWithLifecycle()
             val pendingUiState by authViewModel.pendingUiState.collectAsStateWithLifecycle()
+            val hasSavedSession by authViewModel.hasSavedSession.collectAsStateWithLifecycle()
             val biometricEnabled by authViewModel.biometricEnabled.collectAsStateWithLifecycle()
 
             val lifecycleOwner = LocalLifecycleOwner.current
@@ -85,6 +88,8 @@ class MainActivity : FragmentActivity() {
                         TelegramLoginScreen(
                             tdAuthState = tdAuthState,
                             uiState = authUiState,
+                            hasSavedSession = hasSavedSession,
+                            onSelectCountry = authViewModel::selectCountry,
                             onCountryCodeChange = authViewModel::updateCountryCode,
                             onPhoneChange = authViewModel::updatePhoneNumber,
                             onSubmitPhone = authViewModel::submitPhoneNumber,
@@ -92,9 +97,14 @@ class MainActivity : FragmentActivity() {
                             onOtpChange = authViewModel::updateOtpCode,
                             onSubmitOtp = authViewModel::submitOtpCode,
                             onResendCode = authViewModel::resendCode,
+                            onEmailChange = authViewModel::updateEmailAddress,
+                            onSubmitEmail = authViewModel::submitEmailAddress,
+                            onEmailCodeChange = authViewModel::updateEmailCode,
+                            onSubmitEmailCode = authViewModel::submitEmailCode,
                             onPasswordChange = authViewModel::updatePassword,
                             onSubmitPassword = authViewModel::submitPassword,
-                            onRetryInit = authViewModel::retryInitialization
+                            onRetryInit = authViewModel::retryInitialization,
+                            onConsumeSnackbar = authViewModel::consumeSnackbar
                         )
                     }
 
@@ -102,6 +112,7 @@ class MainActivity : FragmentActivity() {
                         TelegramLoginScreen(
                             tdAuthState = pendingAddAuthState!!,
                             uiState = pendingUiState,
+                            onSelectCountry = authViewModel::selectPendingCountry,
                             onCountryCodeChange = authViewModel::updatePendingCountryCode,
                             onPhoneChange = authViewModel::updatePendingPhoneNumber,
                             onSubmitPhone = authViewModel::submitPendingPhoneNumber,
@@ -109,9 +120,14 @@ class MainActivity : FragmentActivity() {
                             onOtpChange = authViewModel::updatePendingOtpCode,
                             onSubmitOtp = authViewModel::submitPendingOtpCode,
                             onResendCode = authViewModel::resendPendingCode,
+                            onEmailChange = authViewModel::updatePendingEmailAddress,
+                            onSubmitEmail = authViewModel::submitPendingEmailAddress,
+                            onEmailCodeChange = authViewModel::updatePendingEmailCode,
+                            onSubmitEmailCode = authViewModel::submitPendingEmailCode,
                             onPasswordChange = authViewModel::updatePendingPassword,
                             onSubmitPassword = authViewModel::submitPendingPassword,
                             onRetryInit = authViewModel::editPendingPhoneNumber,
+                            onConsumeSnackbar = authViewModel::consumePendingSnackbar,
                             isAddAccountMode = true,
                             onCancelAddAccount = authViewModel::cancelAddAccount
                         )
@@ -131,6 +147,8 @@ class MainActivity : FragmentActivity() {
                     else -> {
                         val homeViewModel: HomeViewModel = viewModel(factory = factory)
                         val filesViewModel: FilesViewModel = viewModel(factory = factory)
+                        val watchViewModel: WatchViewModel = viewModel(factory = factory)
+                        val extensionsViewModel: ExtensionsViewModel = viewModel(factory = factory)
                         val messagesViewModel: MessagesViewModel = viewModel(factory = factory)
                         val transfersViewModel: TransfersViewModel = viewModel(factory = factory)
                         val settingsViewModel: SettingsViewModel = viewModel(factory = factory)
@@ -139,6 +157,8 @@ class MainActivity : FragmentActivity() {
                             container = container,
                             homeViewModel = homeViewModel,
                             filesViewModel = filesViewModel,
+                            watchViewModel = watchViewModel,
+                            extensionsViewModel = extensionsViewModel,
                             messagesViewModel = messagesViewModel,
                             transfersViewModel = transfersViewModel,
                             settingsViewModel = settingsViewModel
@@ -183,7 +203,7 @@ class KDriveViewModelFactory(
         return when {
             modelClass.isAssignableFrom(AuthViewModel::class.java) -> {
                 AuthViewModel(
-                    tdLibManager = container.tdLibManager,
+                    tdlibAuthManager = container.tdlibAuthManager,
                     sessionStore = container.sessionStore,
                     storageRepository = container.storageRepository
                 ) as T
@@ -227,6 +247,20 @@ class KDriveViewModelFactory(
                     messagesRepository = container.messagesRepository,
                     deviceStorageHelper = container.deviceStorageHelper,
                     transferScheduler = container.transferScheduler
+                ) as T
+            }
+            modelClass.isAssignableFrom(WatchViewModel::class.java) -> {
+                WatchViewModel(
+                    pluginManager = container.cs3PluginManager,
+                    catalogRepository = container.cs3CatalogRepository,
+                    sessionStore = container.sessionStore,
+                    transferScheduler = container.transferScheduler
+                ) as T
+            }
+            modelClass.isAssignableFrom(ExtensionsViewModel::class.java) -> {
+                ExtensionsViewModel(
+                    pluginManager = container.cs3PluginManager,
+                    sessionStore = container.sessionStore
                 ) as T
             }
             else -> throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")

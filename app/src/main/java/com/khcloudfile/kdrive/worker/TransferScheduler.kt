@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 
@@ -99,11 +100,28 @@ class TransferScheduler(
         scope.launch {
             files.forEach { file ->
                 val transferId = UUID.randomUUID().toString()
+                val isHttpUrl = file.remoteFileId.startsWith("http://", ignoreCase = true) ||
+                    file.remoteFileId.startsWith("https://", ignoreCase = true)
                 val data = Data.Builder()
                     .putString(TransferWorker.KEY_TRANSFER_ID, transferId)
                     .putString(TransferWorker.KEY_DIRECTION, TransferEntity.DIR_DOWNLOAD)
                     .putString(TransferWorker.KEY_CLOUD_FILE_ID, file.id)
                     .putBoolean(TransferWorker.KEY_EXPORT_TO_DOWNLOADS, exportToDownloads)
+                    .putLong(TransferWorker.KEY_TELEGRAM_CHAT_ID, file.telegramChatId)
+                    .putLong(TransferWorker.KEY_TELEGRAM_MESSAGE_ID, file.telegramMessageId)
+                    .putInt(TransferWorker.KEY_TELEGRAM_FILE_ID, file.telegramFileId)
+                    .putString(TransferWorker.KEY_REMOTE_FILE_ID, file.remoteFileId)
+                    .putString(TransferWorker.KEY_FILE_NAME, file.name)
+                    .putString(TransferWorker.KEY_MIME_TYPE, file.mimeType)
+                    .putLong(TransferWorker.KEY_FILE_SIZE, file.sizeBytes)
+                    .apply {
+                        if (isHttpUrl) {
+                            putString(TransferWorker.KEY_SOURCE_URI, file.remoteFileId)
+                        }
+                        if (!file.localPath.isNullOrBlank()) {
+                            putString(TransferWorker.KEY_LOCAL_PATH, file.localPath)
+                        }
+                    }
                     .build()
 
                 val request = OneTimeWorkRequestBuilder<TransferWorker>()
@@ -123,12 +141,70 @@ class TransferScheduler(
                         status = TransferEntity.STATUS_QUEUED,
                         telegramChatId = file.telegramChatId,
                         telegramFileId = file.telegramFileId,
+                        localPath = file.localPath.orEmpty(),
+                        sourceUri = if (isHttpUrl) file.remoteFileId else "",
                         folderId = file.folderId,
                         workRequestId = request.id.toString()
                     )
                 )
                 workManager.enqueue(request)
             }
+        }
+    }
+
+    fun enqueueWatchDownload(
+        file: CloudFileEntity,
+        headers: Map<String, String> = emptyMap(),
+        exportToDownloads: Boolean = true
+    ) {
+        scope.launch {
+            val streamUrl = file.remoteFileId.trim()
+            if (!streamUrl.startsWith("http://", ignoreCase = true) &&
+                !streamUrl.startsWith("https://", ignoreCase = true)
+            ) {
+                enqueueDownloads(listOf(file), exportToDownloads)
+                return@launch
+            }
+            val transferId = UUID.randomUUID().toString()
+            val headersJson = if (headers.isNotEmpty()) JSONObject(headers).toString() else ""
+            val data = Data.Builder()
+                .putString(TransferWorker.KEY_TRANSFER_ID, transferId)
+                .putString(TransferWorker.KEY_DIRECTION, TransferEntity.DIR_DOWNLOAD)
+                .putString(TransferWorker.KEY_CLOUD_FILE_ID, file.id)
+                .putBoolean(TransferWorker.KEY_EXPORT_TO_DOWNLOADS, exportToDownloads)
+                .putString(TransferWorker.KEY_SOURCE_URI, streamUrl)
+                .putString(TransferWorker.KEY_REMOTE_FILE_ID, streamUrl)
+                .putString(TransferWorker.KEY_FILE_NAME, file.name)
+                .putString(TransferWorker.KEY_MIME_TYPE, file.mimeType)
+                .putLong(TransferWorker.KEY_FILE_SIZE, file.sizeBytes)
+                .apply {
+                    if (headersJson.isNotEmpty()) {
+                        putString(TransferWorker.KEY_HTTP_HEADERS_JSON, headersJson)
+                    }
+                }
+                .build()
+
+            val request = OneTimeWorkRequestBuilder<TransferWorker>()
+                .setInputData(data)
+                .setConstraints(buildTransferConstraints())
+                .addTag("kdrive_transfer_$transferId")
+                .build()
+
+            transferDao.upsert(
+                TransferEntity(
+                    id = transferId,
+                    cloudFileId = file.id,
+                    fileName = file.name,
+                    mimeType = file.mimeType,
+                    totalBytes = file.sizeBytes,
+                    direction = TransferEntity.DIR_DOWNLOAD,
+                    status = TransferEntity.STATUS_QUEUED,
+                    sourceUri = streamUrl,
+                    folderId = file.folderId,
+                    workRequestId = request.id.toString()
+                )
+            )
+            workManager.enqueue(request)
         }
     }
 
@@ -145,12 +221,40 @@ class TransferScheduler(
 
     fun resumeTransfer(transfer: TransferEntity) {
         scope.launch {
-            if (transfer.direction == TransferEntity.DIR_DOWNLOAD && transfer.cloudFileId != null) {
+            val isHttpWatch = transfer.sourceUri.startsWith("http://", ignoreCase = true) ||
+                transfer.sourceUri.startsWith("https://", ignoreCase = true)
+            if (transfer.direction == TransferEntity.DIR_DOWNLOAD && (transfer.cloudFileId != null || isHttpWatch)) {
+                val resolvedCloudId = transfer.cloudFileId ?: "watch_${transfer.id}"
+                val chatParts = if (resolvedCloudId.startsWith("chat_")) {
+                    resolvedCloudId.removePrefix("chat_").split('_')
+                } else {
+                    emptyList()
+                }
+                val parsedChatId = chatParts.getOrNull(0)?.toLongOrNull() ?: 0L
+                val parsedMsgId = chatParts.getOrNull(1)?.toLongOrNull() ?: 0L
                 val data = Data.Builder()
                     .putString(TransferWorker.KEY_TRANSFER_ID, transfer.id)
                     .putString(TransferWorker.KEY_DIRECTION, TransferEntity.DIR_DOWNLOAD)
-                    .putString(TransferWorker.KEY_CLOUD_FILE_ID, transfer.cloudFileId)
+                    .putString(TransferWorker.KEY_CLOUD_FILE_ID, resolvedCloudId)
                     .putBoolean(TransferWorker.KEY_EXPORT_TO_DOWNLOADS, true)
+                    .putLong(
+                        TransferWorker.KEY_TELEGRAM_CHAT_ID,
+                        transfer.telegramChatId.takeIf { it != 0L } ?: parsedChatId
+                    )
+                    .putLong(TransferWorker.KEY_TELEGRAM_MESSAGE_ID, parsedMsgId)
+                    .putInt(TransferWorker.KEY_TELEGRAM_FILE_ID, transfer.telegramFileId)
+                    .putString(TransferWorker.KEY_FILE_NAME, transfer.fileName)
+                    .putString(TransferWorker.KEY_MIME_TYPE, transfer.mimeType)
+                    .putLong(TransferWorker.KEY_FILE_SIZE, transfer.totalBytes)
+                    .apply {
+                        if (isHttpWatch) {
+                            putString(TransferWorker.KEY_SOURCE_URI, transfer.sourceUri)
+                            putString(TransferWorker.KEY_REMOTE_FILE_ID, transfer.sourceUri)
+                        }
+                        if (transfer.localPath.isNotBlank()) {
+                            putString(TransferWorker.KEY_LOCAL_PATH, transfer.localPath)
+                        }
+                    }
                     .build()
 
                 val request = OneTimeWorkRequestBuilder<TransferWorker>()

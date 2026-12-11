@@ -129,6 +129,12 @@ class SecureSessionStore(context: Context) {
     private val _accountTurnedOff = MutableStateFlow(prefs.getBoolean(KEY_ACCOUNT_TURNED_OFF, false))
     val accountTurnedOff: StateFlow<Boolean> = _accountTurnedOff.asStateFlow()
 
+    private val _customApiId = MutableStateFlow(prefs.getInt(KEY_CUSTOM_API_ID, 0))
+    val customApiId: StateFlow<Int> = _customApiId.asStateFlow()
+
+    private val _customApiHash = MutableStateFlow(prefs.getString(KEY_CUSTOM_API_HASH, "") ?: "")
+    val customApiHash: StateFlow<String> = _customApiHash.asStateFlow()
+
     private val _accountHidden = MutableStateFlow(prefs.getBoolean(KEY_ACCOUNT_HIDDEN, false))
     val accountHidden: StateFlow<Boolean> = _accountHidden.asStateFlow()
 
@@ -137,6 +143,17 @@ class SecureSessionStore(context: Context) {
 
     private val _lastSeenPrivacy = MutableStateFlow(prefs.getString(KEY_LAST_SEEN_PRIVACY, "EVERYBODY") ?: "EVERYBODY")
     val lastSeenPrivacy: StateFlow<String> = _lastSeenPrivacy.asStateFlow()
+
+    private val _hasValidSession = MutableStateFlow(prefs.getBoolean(KEY_HAS_VALID_SESSION, false))
+    val hasValidSession: StateFlow<Boolean> = _hasValidSession.asStateFlow()
+
+    private val _showNsfwContent = MutableStateFlow(prefs.getBoolean(KEY_SHOW_NSFW_CONTENT, false))
+    val showNsfwContent: StateFlow<Boolean> = _showNsfwContent.asStateFlow()
+
+    private val _selectedCs3ProviderId = MutableStateFlow(
+        prefs.getString(KEY_SELECTED_CS3_PROVIDER, "none") ?: "none"
+    )
+    val selectedCs3ProviderId: StateFlow<String> = _selectedCs3ProviderId.asStateFlow()
 
     private fun createEncryptedPrefs(context: Context): SharedPreferences {
         return try {
@@ -454,16 +471,59 @@ class SecureSessionStore(context: Context) {
         _lastSeenPrivacy.value = mode
     }
 
+    fun setHasValidSession(valid: Boolean) {
+        prefs.edit().putBoolean(KEY_HAS_VALID_SESSION, valid).apply()
+        _hasValidSession.value = valid
+    }
+
+    fun setShowNsfwContent(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_SHOW_NSFW_CONTENT, enabled).apply()
+        _showNsfwContent.value = enabled
+    }
+
+    fun setSelectedCs3ProviderId(providerId: String) {
+        prefs.edit().putString(KEY_SELECTED_CS3_PROVIDER, providerId).apply()
+        _selectedCs3ProviderId.value = providerId
+    }
+
+    fun setCustomApiCredentials(apiId: Int, apiHash: String) {
+        val cleanedHash = apiHash.trim()
+        prefs.edit()
+            .putInt(KEY_CUSTOM_API_ID, apiId)
+            .putString(KEY_CUSTOM_API_HASH, cleanedHash)
+            .apply()
+        _customApiId.value = apiId
+        _customApiHash.value = cleanedHash
+    }
+
+    fun clearCustomApiCredentials() {
+        prefs.edit()
+            .remove(KEY_CUSTOM_API_ID)
+            .remove(KEY_CUSTOM_API_HASH)
+            .apply()
+        _customApiId.value = 0
+        _customApiHash.value = ""
+    }
+
     fun wipeOnLogout() {
         val currentTheme = loadEnum(KEY_THEME_MODE, ThemeMode.DARK)
         val currentLang = loadEnum(KEY_APP_LANGUAGE, AppLanguage.EN)
         val currentAmoled = prefs.getBoolean(KEY_AMOLED_BLACK, false)
+        val savedApiId = _customApiId.value
+        val savedApiHash = _customApiHash.value
         prefs.edit().clear().apply()
         prefs.edit()
             .putString(KEY_THEME_MODE, currentTheme.name)
             .putString(KEY_APP_LANGUAGE, currentLang.name)
             .putBoolean(KEY_AMOLED_BLACK, currentAmoled)
+            .apply {
+                if (savedApiId > 0 && savedApiHash.isNotBlank()) {
+                    putInt(KEY_CUSTOM_API_ID, savedApiId)
+                    putString(KEY_CUSTOM_API_HASH, savedApiHash)
+                }
+            }
             .apply()
+        _hasValidSession.value = false
         _appLockEnabled.value = false
         _biometricEnabled.value = false
         _storageMode.value = StorageBackendMode.SAVED_MESSAGES
@@ -528,6 +588,11 @@ class SecureSessionStore(context: Context) {
         private const val KEY_ACCOUNT_HIDDEN = "account_hidden"
         private const val KEY_POWER_SAVING_NO_ANIM = "power_saving_no_anim"
         private const val KEY_LAST_SEEN_PRIVACY = "last_seen_privacy"
+        private const val KEY_HAS_VALID_SESSION = "tdlib_has_valid_session"
+        private const val KEY_CUSTOM_API_ID = "custom_telegram_api_id"
+        private const val KEY_CUSTOM_API_HASH = "custom_telegram_api_hash"
+        private const val KEY_SHOW_NSFW_CONTENT = "show_nsfw_content"
+        private const val KEY_SELECTED_CS3_PROVIDER = "selected_cs3_provider"
 
         val DEFAULT_PLAYER_SHORTCUTS = setOf(
             "NIGHT_MODE",

@@ -3,6 +3,7 @@ package com.khcloudfile.kdrive.data.telegram
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.khcloudfile.kdrive.BuildConfig
 import com.khcloudfile.kdrive.core.TelegramAccountSlot
 import com.khcloudfile.kdrive.core.TelegramConfig
 import com.khcloudfile.kdrive.data.security.SecureSessionStore
@@ -63,7 +64,16 @@ sealed interface TdAuthState {
     data object Initializing : TdAuthState
     data object MissingApiCredentials : TdAuthState
     data object WaitPhoneNumber : TdAuthState
-    data class WaitCode(val codeTypeHint: String = "Telegram / SMS") : TdAuthState
+    data class WaitCode(
+        val codeTypeHint: String = "Telegram / SMS",
+        val expectedLength: Int = 5,
+        val isAlphanumeric: Boolean = false
+    ) : TdAuthState
+    data class WaitEmailAddress(
+        val allowAppleId: Boolean = false,
+        val allowGoogleId: Boolean = false
+    ) : TdAuthState
+    data class WaitEmailCode(val emailPattern: String = "") : TdAuthState
     data class WaitPassword(val hint: String = "") : TdAuthState
     data object Ready : TdAuthState
     data object LoggingOut : TdAuthState
@@ -77,6 +87,7 @@ class TdLibManager(
     private val sessionStore: SecureSessionStore
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val authDispatcher = Dispatchers.IO.limitedParallelism(1)
 
     private val legacyTdlibDir: File = File(context.filesDir, "tdlib")
     private val accountsRootDir: File = File(context.filesDir, "tdlib_accounts")
@@ -99,6 +110,10 @@ class TdLibManager(
 
     @Volatile
     private var onAccountReplacedCallback: (suspend () -> Unit)? = null
+
+    init {
+        TelegramConfig.bindSessionStore(sessionStore)
+    }
 
     private val _authState = MutableStateFlow<TdAuthState>(TdAuthState.Initializing)
     val authState: StateFlow<TdAuthState> = _authState.asStateFlow()
@@ -157,7 +172,7 @@ class TdLibManager(
             systemLanguageCode = Locale.getDefault().language.ifBlank { "en" }
             deviceModel = Build.MODEL ?: "Android"
             systemVersion = Build.VERSION.RELEASE ?: "14"
-            applicationVersion = "1.3"
+            applicationVersion = BuildConfig.VERSION_NAME
         }
     }
 
@@ -169,6 +184,7 @@ class TdLibManager(
         }
         if (client != null) return
 
+        _authState.value = TdAuthState.Initializing
         runCatching {
             Client.execute(TdApi.SetLogVerbosityLevel(1))
         }
@@ -176,7 +192,8 @@ class TdLibManager(
         client = Client.create(
             { result ->
                 if (result is TdApi.Update) {
-                    scope.launch {
+                    val dispatcher = if (result is TdApi.UpdateAuthorizationState) authDispatcher else Dispatchers.IO
+                    scope.launch(dispatcher) {
                         handleUpdate(result)
                     }
                 }
@@ -217,24 +234,35 @@ class TdLibManager(
                 }
             }
             is TdApi.AuthorizationStateWaitPhoneNumber -> {
+                sessionStore.setHasValidSession(false)
                 _userProfile.value = null
                 _authState.value = TdAuthState.WaitPhoneNumber
             }
             is TdApi.AuthorizationStateWaitCode -> {
-                val hint = state.codeInfo?.type?.javaClass?.simpleName
-                    ?.removePrefix("AuthenticationCodeType")
-                    ?: "Telegram"
-                _authState.value = TdAuthState.WaitCode(hint)
+                _authState.value = mapWaitCodeState(state.codeInfo)
+            }
+            is TdApi.AuthorizationStateWaitEmailAddress -> {
+                _authState.value = TdAuthState.WaitEmailAddress(
+                    allowAppleId = state.allowAppleId,
+                    allowGoogleId = state.allowGoogleId
+                )
+            }
+            is TdApi.AuthorizationStateWaitEmailCode -> {
+                _authState.value = TdAuthState.WaitEmailCode(
+                    emailPattern = state.codeInfo?.emailAddressPattern.orEmpty()
+                )
             }
             is TdApi.AuthorizationStateWaitPassword -> {
                 _authState.value = TdAuthState.WaitPassword(state.passwordHint.orEmpty())
             }
             is TdApi.AuthorizationStateReady -> {
+                sessionStore.setHasValidSession(true)
                 fetchCurrentUser()
                 fetchCurrentUserFullProfile()
                 _authState.value = TdAuthState.Ready
             }
             is TdApi.AuthorizationStateLoggingOut -> {
+                sessionStore.setHasValidSession(false)
                 _authState.value = TdAuthState.LoggingOut
             }
             is TdApi.AuthorizationStateClosed -> {
@@ -283,7 +311,8 @@ class TdLibManager(
         pendingClient = Client.create(
             { result ->
                 if (result is TdApi.Update) {
-                    scope.launch {
+                    val dispatcher = if (result is TdApi.UpdateAuthorizationState) authDispatcher else Dispatchers.IO
+                    scope.launch(dispatcher) {
                         handlePendingUpdate(result, newSlot)
                     }
                 }
@@ -309,10 +338,18 @@ class TdLibManager(
                         _pendingAddAuthState.value = TdAuthState.WaitPhoneNumber
                     }
                     is TdApi.AuthorizationStateWaitCode -> {
-                        val hint = s.codeInfo?.type?.javaClass?.simpleName
-                            ?.removePrefix("AuthenticationCodeType")
-                            ?: "Telegram"
-                        _pendingAddAuthState.value = TdAuthState.WaitCode(hint)
+                        _pendingAddAuthState.value = mapWaitCodeState(s.codeInfo)
+                    }
+                    is TdApi.AuthorizationStateWaitEmailAddress -> {
+                        _pendingAddAuthState.value = TdAuthState.WaitEmailAddress(
+                            allowAppleId = s.allowAppleId,
+                            allowGoogleId = s.allowGoogleId
+                        )
+                    }
+                    is TdApi.AuthorizationStateWaitEmailCode -> {
+                        _pendingAddAuthState.value = TdAuthState.WaitEmailCode(
+                            emailPattern = s.codeInfo?.emailAddressPattern.orEmpty()
+                        )
                     }
                     is TdApi.AuthorizationStateWaitPassword -> {
                         _pendingAddAuthState.value = TdAuthState.WaitPassword(s.passwordHint.orEmpty())
@@ -389,19 +426,44 @@ class TdLibManager(
 
     suspend fun pendingSendPhoneNumber(phone: String): Result<Unit> = runCatching {
         val pClient = pendingClient ?: throw TdApiException(-1, "Pending login client unavailable")
-        sendToClient(pClient, TdApi.SetAuthenticationPhoneNumber(phone.trim(), null))
+        sendToClient(
+            pClient,
+            TdApi.SetAuthenticationPhoneNumber(
+                normalizePhoneNumber(phone),
+                TdApi.PhoneNumberAuthenticationSettings()
+            )
+        )
         Unit
     }
 
     suspend fun pendingCheckAuthCode(code: String): Result<Unit> = runCatching {
         val pClient = pendingClient ?: throw TdApiException(-1, "Pending login client unavailable")
-        sendToClient(pClient, TdApi.CheckAuthenticationCode(code.trim()))
+        val cleaned = normalizeAuthCode(
+            raw = code,
+            alphanumeric = (_pendingAddAuthState.value as? TdAuthState.WaitCode)?.isAlphanumeric == true
+        )
+        sendToClient(pClient, TdApi.CheckAuthenticationCode(cleaned))
         Unit
     }
 
     suspend fun pendingResendAuthCode(): Result<Unit> = runCatching {
         val pClient = pendingClient ?: throw TdApiException(-1, "Pending login client unavailable")
         sendToClient(pClient, TdApi.ResendAuthenticationCode())
+        Unit
+    }
+
+    suspend fun pendingSetAuthEmailAddress(email: String): Result<Unit> = runCatching {
+        val pClient = pendingClient ?: throw TdApiException(-1, "Pending login client unavailable")
+        sendToClient(pClient, TdApi.SetAuthenticationEmailAddress(email.trim()))
+        Unit
+    }
+
+    suspend fun pendingCheckEmailCode(code: String): Result<Unit> = runCatching {
+        val pClient = pendingClient ?: throw TdApiException(-1, "Pending login client unavailable")
+        sendToClient(
+            pClient,
+            TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(code.trim()))
+        )
         Unit
     }
 
@@ -414,7 +476,10 @@ class TdLibManager(
     suspend fun pendingEditPhoneNumber() {
         when (_pendingAddAuthState.value) {
             is TdAuthState.WaitCode -> _pendingAddAuthState.value = TdAuthState.WaitPhoneNumber
-            is TdAuthState.WaitPassword, is TdAuthState.Error -> {
+            is TdAuthState.WaitPassword,
+            is TdAuthState.WaitEmailAddress,
+            is TdAuthState.WaitEmailCode,
+            is TdAuthState.Error -> {
                 startPendingAddAccountLogin()
             }
             else -> Unit
@@ -577,7 +642,10 @@ class TdLibManager(
     suspend fun editPhoneNumber() {
         when (_authState.value) {
             is TdAuthState.WaitCode -> _authState.value = TdAuthState.WaitPhoneNumber
-            is TdAuthState.WaitPassword, is TdAuthState.Error -> resetClientToPhoneEntry()
+            is TdAuthState.WaitPassword,
+            is TdAuthState.WaitEmailAddress,
+            is TdAuthState.WaitEmailCode,
+            is TdAuthState.Error -> resetClientToPhoneEntry()
             else -> Unit
         }
     }
@@ -596,18 +664,48 @@ class TdLibManager(
         }
     }
 
+    suspend fun restartWithUpdatedCredentials() {
+        TelegramConfig.bindSessionStore(sessionStore)
+        if (!TelegramConfig.isConfigured) {
+            _authState.value = TdAuthState.MissingApiCredentials
+            return
+        }
+        val existing = client
+        if (existing != null && _authState.value is TdAuthState.MissingApiCredentials) {
+            _authState.value = TdAuthState.Initializing
+            val params = buildTdlibParameters(currentSlotDir())
+            val sent = runCatching { send(params) }
+            if (sent.isFailure) {
+                resetClientToPhoneEntry()
+            }
+        } else if (existing != null) {
+            resetClientToPhoneEntry()
+        } else {
+            start()
+        }
+    }
+
     suspend fun terminateSession(sessionId: Long): Result<Unit> = runCatching {
         send(TdApi.TerminateSession(sessionId))
         Unit
     }
 
     suspend fun sendPhoneNumber(phone: String): Result<Unit> = runCatching {
-        send(TdApi.SetAuthenticationPhoneNumber(phone.trim(), null))
+        send(
+            TdApi.SetAuthenticationPhoneNumber(
+                normalizePhoneNumber(phone),
+                TdApi.PhoneNumberAuthenticationSettings()
+            )
+        )
         Unit
     }
 
     suspend fun checkAuthCode(code: String): Result<Unit> = runCatching {
-        send(TdApi.CheckAuthenticationCode(code.trim()))
+        val cleaned = normalizeAuthCode(
+            raw = code,
+            alphanumeric = (_authState.value as? TdAuthState.WaitCode)?.isAlphanumeric == true
+        )
+        send(TdApi.CheckAuthenticationCode(cleaned))
         Unit
     }
 
@@ -616,9 +714,88 @@ class TdLibManager(
         Unit
     }
 
+    suspend fun setAuthEmailAddress(email: String): Result<Unit> = runCatching {
+        send(TdApi.SetAuthenticationEmailAddress(email.trim()))
+        Unit
+    }
+
+    suspend fun checkEmailCode(code: String): Result<Unit> = runCatching {
+        send(TdApi.CheckAuthenticationEmailCode(TdApi.EmailAddressAuthenticationCode(code.trim())))
+        Unit
+    }
+
     suspend fun checkPassword(password: String): Result<Unit> = runCatching {
         send(TdApi.CheckAuthenticationPassword(password))
         Unit
+    }
+
+    private fun mapWaitCodeState(info: TdApi.AuthenticationCodeInfo?): TdAuthState.WaitCode {
+        return when (val type = info?.type) {
+            is TdApi.AuthenticationCodeTypeTelegramMessage -> TdAuthState.WaitCode(
+                codeTypeHint = "Telegram app",
+                expectedLength = type.length.takeIf { it > 0 } ?: 5,
+                isAlphanumeric = false
+            )
+            is TdApi.AuthenticationCodeTypeSms -> TdAuthState.WaitCode(
+                codeTypeHint = "SMS",
+                expectedLength = type.length.takeIf { it > 0 } ?: 5,
+                isAlphanumeric = false
+            )
+            is TdApi.AuthenticationCodeTypeCall -> TdAuthState.WaitCode(
+                codeTypeHint = "Phone call",
+                expectedLength = type.length.takeIf { it > 0 } ?: 5,
+                isAlphanumeric = false
+            )
+            is TdApi.AuthenticationCodeTypeFragment -> TdAuthState.WaitCode(
+                codeTypeHint = "Fragment",
+                expectedLength = type.length.takeIf { it > 0 } ?: 6,
+                isAlphanumeric = true
+            )
+            is TdApi.AuthenticationCodeTypeSmsWord -> TdAuthState.WaitCode(
+                codeTypeHint = "SMS word",
+                expectedLength = 32,
+                isAlphanumeric = true
+            )
+            is TdApi.AuthenticationCodeTypeSmsPhrase -> TdAuthState.WaitCode(
+                codeTypeHint = "SMS phrase",
+                expectedLength = 48,
+                isAlphanumeric = true
+            )
+            else -> {
+                val hint = type?.javaClass?.simpleName
+                    ?.removePrefix("AuthenticationCodeType")
+                    ?.ifBlank { "Telegram / SMS" }
+                    ?: "Telegram / SMS"
+                TdAuthState.WaitCode(codeTypeHint = hint, expectedLength = 5, isAlphanumeric = false)
+            }
+        }
+    }
+
+    private fun normalizePhoneNumber(phone: String): String {
+        val sb = StringBuilder()
+        phone.trim().forEach { ch ->
+            when {
+                ch == '+' && sb.isEmpty() -> sb.append('+')
+                ch.isDigit() -> {
+                    val v = Character.getNumericValue(ch)
+                    if (v in 0..9) sb.append(('0'.code + v).toChar())
+                }
+            }
+        }
+        return sb.toString()
+    }
+
+    private fun normalizeAuthCode(raw: String, alphanumeric: Boolean): String {
+        val trimmed = raw.trim()
+        if (alphanumeric) return trimmed
+        val sb = StringBuilder(trimmed.length)
+        trimmed.forEach { ch ->
+            if (ch.isDigit()) {
+                val v = Character.getNumericValue(ch)
+                if (v in 0..9) sb.append(('0'.code + v).toChar())
+            }
+        }
+        return sb.toString().ifEmpty { trimmed }
     }
 
     suspend fun logout(wipeAllLocalData: Boolean = true) {

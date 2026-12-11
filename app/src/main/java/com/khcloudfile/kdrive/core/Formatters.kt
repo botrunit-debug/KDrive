@@ -109,13 +109,13 @@ object Formatters {
         val mime = mimeType.lowercase(Locale.US)
         return when {
             mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "svg") -> FileCategory.IMAGE
-            mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v") -> FileCategory.VIDEO
-            mime.startsWith("audio/") || ext in setOf("mp3", "wav", "ogg", "flac", "aac", "m4a", "opus") -> FileCategory.AUDIO
+            mime.startsWith("video/") || ext in setOf("mp4", "mkv", "mov", "webm", "avi", "3gp", "m4v", "flv", "wmv", "mpg", "mpeg", "m2ts", "mts", "ts", "vob") -> FileCategory.VIDEO
+            mime.startsWith("audio/") || ext in setOf("mp3", "wav", "ogg", "flac", "aac", "m4a", "opus", "wma") -> FileCategory.AUDIO
             mime == "application/pdf" || ext == "pdf" -> FileCategory.PDF
             mime == "application/vnd.android.package-archive" || ext == "apk" -> FileCategory.APK
             ext in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz") || mime.contains("zip") || mime.contains("compressed") -> FileCategory.ARCHIVE
             mime.startsWith("text/") || ext in setOf(
-                "txt", "md", "json", "xml", "csv", "log", "kt", "java", "py", "js", "ts",
+                "txt", "md", "json", "xml", "csv", "log", "kt", "java", "py", "js",
                 "html", "css", "yaml", "yml", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf"
             ) -> FileCategory.DOCUMENT
             else -> FileCategory.OTHER
@@ -125,6 +125,10 @@ object Formatters {
     fun guessMimeType(fileName: String, fallback: String = "application/octet-stream"): String {
         val ext = fileName.substringAfterLast('.', "").lowercase(Locale.US)
         if (ext.isBlank()) return fallback
+        if (ext == "ts" || ext == "m2ts" || ext == "mts") return "video/mp2t"
+        if (ext == "mkv") return "video/x-matroska"
+        if (ext == "m4a") return "audio/mp4"
+        if (ext == "opus") return "audio/ogg"
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: fallback
     }
 

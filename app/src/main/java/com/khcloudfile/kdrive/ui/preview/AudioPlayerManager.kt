@@ -2,13 +2,21 @@ package com.khcloudfile.kdrive.ui.preview
 
 import android.content.Context
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
+import com.khcloudfile.kdrive.core.FileCategory
 import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
+import com.khcloudfile.kdrive.data.telegram.TdLibManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 enum class AudioRepeatMode {
     OFF,
@@ -48,6 +57,7 @@ data class AudioPlaybackState(
     val isBuffering: Boolean = false,
     val shuffleEnabled: Boolean = false,
     val repeatMode: AudioRepeatMode = AudioRepeatMode.OFF,
+    val playbackSpeed: Float = 1.0f,
     val isFullScreenOpen: Boolean = false,
     val errorMessage: String? = null
 )
@@ -85,9 +95,37 @@ internal fun <T> computeQueueAfterRemoval(
     return QueueRemovalResult(remaining, newIndex, activeRemoved)
 }
 
+@OptIn(UnstableApi::class)
 class AudioPlayerManager(context: Context) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val player: ExoPlayer = ExoPlayer.Builder(context.applicationContext)
+    private val streamCloudFiles = ConcurrentHashMap<String, CloudFileEntity>()
+
+    @Volatile
+    private var tdLibManagerRef: TdLibManager? = null
+
+    private val routingDataSourceFactory = TdLibVideoDataSource.RoutingFactory(
+        fallbackFactory = DefaultDataSource.Factory(
+            appContext,
+            DefaultHttpDataSource.Factory()
+                .setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15_000)
+                .setReadTimeoutMs(25_000)
+        ),
+        tdLibManagerProvider = { tdLibManagerRef },
+        cloudFileForUri = { uri ->
+            val key = uri.lastPathSegment ?: uri.toString()
+            streamCloudFiles[key] ?: _state.value.activeFile
+        }
+    )
+
+    private val player: ExoPlayer = ExoPlayer.Builder(appContext)
+        .setMediaSourceFactory(
+            DefaultMediaSourceFactory(
+                routingDataSourceFactory,
+                DefaultExtractorsFactory().setConstantBitrateSeekingEnabled(true)
+            )
+        )
         .setAudioAttributes(
             AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -109,6 +147,14 @@ class AudioPlayerManager(context: Context) {
 
     private var resolveTrackUriCallback: (suspend (AudioTrackItem, Boolean) -> Uri?)? = null
     private var releaseProxyUrlCallback: ((String?) -> Unit)? = null
+
+    fun attachTdLibManager(manager: TdLibManager) {
+        tdLibManagerRef = manager
+    }
+
+    fun registerStreamCloudFile(file: CloudFileEntity) {
+        streamCloudFiles[file.id] = file
+    }
 
     init {
         player.addListener(object : Player.Listener {
@@ -137,10 +183,10 @@ class AudioPlayerManager(context: Context) {
                 val cur = _state.value
                 if (cur.activeFile == null) return
                 val activeTrack = cur.activeTrack
-                // Automatic direct-download fallback once if local HTTP proxy stream errored
+                // Automatic direct-download fallback once if TDLib/proxy stream errored
                 if (!triedDirectFallbackForCurrentLoad &&
                     activeTrack != null &&
-                    activeTrack.localUri?.scheme == "http" &&
+                    (activeTrack.localUri?.scheme == "http" || activeTrack.localUri?.scheme == "tdlib") &&
                     activeTrack.tdFileId > 0
                 ) {
                     triedDirectFallbackForCurrentLoad = true
@@ -241,8 +287,11 @@ class AudioPlayerManager(context: Context) {
         releaseActiveProxy()
         triedDirectFallbackForCurrentLoad = false
 
+        tracks.forEach { streamCloudFiles[it.cloudFile.id] = it.cloudFile }
+
         val safeIdx = startIndex.coerceIn(0, tracks.lastIndex)
         val target = tracks[safeIdx]
+        streamCloudFiles[target.cloudFile.id] = target.cloudFile
         _state.value = _state.value.copy(
             activeFile = target.cloudFile,
             activeTrack = target,
@@ -260,10 +309,10 @@ class AudioPlayerManager(context: Context) {
 
         loadJob = scope.launch {
             val cachedUri = target.localUri?.takeIf { uri ->
-                if (uri.scheme == "file") {
-                    uri.path?.let { File(it).exists() && File(it).length() > 0L } == true
-                } else {
-                    false // re-register fresh proxy stream so expired sessions never stall
+                when (uri.scheme) {
+                    "file" -> uri.path?.let { File(it).exists() && File(it).length() > 0L } == true
+                    "content", "http", "https" -> true
+                    else -> false // re-resolve Telegram/proxy streams cleanly
                 }
             }
             val resolvedUri = cachedUri ?: runCatching {
@@ -296,6 +345,73 @@ class AudioPlayerManager(context: Context) {
         }
     }
 
+    fun addTracksToQueue(
+        newTracks: List<AudioTrackItem>,
+        playAddedIfEmpty: Boolean = true
+    ) {
+        if (newTracks.isEmpty()) return
+        newTracks.forEach { streamCloudFiles[it.cloudFile.id] = it.cloudFile }
+        val current = _state.value
+        val existingIds = current.queue.map { it.cloudFile.id to it.localUri?.toString() }.toHashSet()
+        val uniqueNew = newTracks.filter { (it.cloudFile.id to it.localUri?.toString()) !in existingIds }
+        val toAppend = if (uniqueNew.isNotEmpty()) uniqueNew else newTracks
+        if (current.queue.isEmpty()) {
+            if (playAddedIfEmpty) {
+                playTrackQueue(toAppend, 0, openFullScreen = current.isFullScreenOpen)
+            } else {
+                val first = toAppend.first()
+                _state.value = current.copy(
+                    queue = toAppend,
+                    currentIndex = 0,
+                    activeTrack = first,
+                    activeFile = first.cloudFile
+                )
+            }
+            return
+        }
+        val merged = current.queue + toAppend
+        _state.value = current.copy(queue = merged)
+    }
+
+    fun addLocalUrisToQueue(
+        uris: List<Uri>,
+        metadataResolver: (Uri) -> Triple<String, Long, String>,
+        openFullScreen: Boolean = false
+    ) {
+        if (uris.isEmpty()) return
+        val newTracks = uris.mapIndexed { idx, uri ->
+            val (displayName, sizeBytes, mime) = metadataResolver(uri)
+            val safeName = displayName.ifBlank { "Track ${idx + 1}.mp3" }
+            val syntheticId = "local_${uri.toString().hashCode()}"
+            val nowMs = System.currentTimeMillis()
+            val entity = CloudFileEntity(
+                id = syntheticId,
+                telegramChatId = 0L,
+                telegramMessageId = 0L,
+                telegramFileId = 0,
+                name = safeName,
+                mimeType = mime.ifBlank { "audio/mpeg" },
+                category = FileCategory.AUDIO.name,
+                sizeBytes = sizeBytes,
+                createdAt = nowMs,
+                updatedAt = nowMs,
+                localPath = uri.toString()
+            )
+            AudioTrackItem(
+                cloudFile = entity,
+                title = safeName.substringBeforeLast('.'),
+                artist = "Device Music",
+                localUri = uri,
+                tdFileId = 0
+            )
+        }
+        if (_state.value.queue.isEmpty()) {
+            playTrackQueue(newTracks, 0, openFullScreen = openFullScreen)
+        } else {
+            addTracksToQueue(newTracks, playAddedIfEmpty = false)
+        }
+    }
+
     private fun startPlaybackUri(uri: Uri, startPositionMs: Long) {
         val activeMime = _state.value.activeFile?.mimeType?.takeIf {
             it.startsWith("audio/") || it.startsWith("video/")
@@ -303,7 +419,7 @@ class AudioPlayerManager(context: Context) {
         val mediaItem = MediaItem.Builder()
             .setUri(uri)
             .apply {
-                if (activeMime != null) setMimeType(activeMime)
+                if (activeMime != null && uri.scheme != "tdlib") setMimeType(activeMime)
             }
             .build()
         player.setMediaItem(mediaItem)
@@ -425,6 +541,16 @@ class AudioPlayerManager(context: Context) {
         _state.value = _state.value.copy(repeatMode = next)
     }
 
+    fun cyclePlaybackSpeed() {
+        val next = when (_state.value.playbackSpeed) {
+            in 0.9f..1.1f -> 1.5f
+            in 1.4f..1.6f -> 2.0f
+            else -> 1.0f
+        }
+        player.setPlaybackSpeed(next)
+        _state.value = _state.value.copy(playbackSpeed = next)
+    }
+
     fun openFullScreen() {
         if (_state.value.activeFile != null) {
             _state.value = _state.value.copy(isFullScreenOpen = true)
@@ -494,6 +620,7 @@ class AudioPlayerManager(context: Context) {
         player.pause()
         player.stop()
         player.clearMediaItems()
+        player.setPlaybackSpeed(1.0f)
         _state.value = AudioPlaybackState()
     }
 

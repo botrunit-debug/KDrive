@@ -34,6 +34,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Devices
+import androidx.compose.material.icons.rounded.Extension
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.Lock
@@ -72,11 +73,15 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import coil.compose.AsyncImage
+import com.khcloudfile.kdrive.BuildConfig
 import com.khcloudfile.kdrive.core.LocalKDriveStrings
 import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsUiState
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsViewModel
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
 import java.io.File
 
@@ -84,6 +89,8 @@ import java.io.File
 fun SettingsScreen(
     uiState: SettingsUiState,
     viewModel: SettingsViewModel,
+    extensionsState: ExtensionsUiState,
+    extensionsViewModel: ExtensionsViewModel,
     onPreviewFile: (CloudFileEntity) -> Unit,
     onOpenChatFolder: (Int) -> Unit = {},
     modifier: Modifier = Modifier
@@ -122,6 +129,8 @@ fun SettingsScreen(
             page = activeSubPage!!,
             uiState = uiState,
             viewModel = viewModel,
+            extensionsState = extensionsState,
+            extensionsViewModel = extensionsViewModel,
             onPreviewFile = onPreviewFile,
             onOpenChatFolder = onOpenChatFolder,
             onOpenProfileDetail = { showProfileDetail = true },
@@ -225,7 +234,7 @@ fun SettingsScreen(
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Search Settings...") },
+                    placeholder = { Text("Search") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     singleLine = true,
                     shape = RoundedCornerShape(16.dp),
@@ -511,7 +520,17 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
+                    Text(
+                        text = "KDrive v${BuildConfig.VERSION_NAME}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 16.dp)
+                            .testTag("settings_version_label")
+                    )
                 }
             }
         }
@@ -632,6 +651,7 @@ private fun SoundPopupToggleRow(
 
 private fun iconForSubPage(page: SettingsSubPage): ImageVector = when (page) {
     SettingsSubPage.ACCOUNT -> Icons.Rounded.Person
+    SettingsSubPage.EXTENSIONS -> Icons.Rounded.Extension
     SettingsSubPage.CHAT_SETTINGS -> Icons.AutoMirrored.Rounded.Chat
     SettingsSubPage.PRIVACY_SECURITY -> Icons.Rounded.Lock
     SettingsSubPage.NOTIFICATIONS -> Icons.Rounded.Notifications
@@ -643,7 +663,8 @@ private fun iconForSubPage(page: SettingsSubPage): ImageVector = when (page) {
 }
 
 private fun searchKeywordsForPage(page: SettingsSubPage): String = when (page) {
-    SettingsSubPage.ACCOUNT -> "profile bio username phone cloud forum saved messages logout"
+    SettingsSubPage.ACCOUNT -> "profile bio username phone cloud forum saved messages logout api id hash credentials"
+    SettingsSubPage.EXTENSIONS -> "extensions cs3 cloudstream plugins repository watch providers nsfw adult streaming"
     SettingsSubPage.CHAT_SETTINGS -> "theme dark light amoled wallpaper doodle gradient bubble animation font sort grid"
     SettingsSubPage.PRIVACY_SECURITY -> "pin lock biometric fingerprint auto lock last seen online secret folder recent"
     SettingsSubPage.NOTIFICATIONS -> "mute sound alerts groups channels private"

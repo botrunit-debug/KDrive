@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Forward
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.BookmarkBorder
@@ -23,6 +24,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.PushPin
@@ -79,11 +81,27 @@ fun MessageActionSheet(
     onSaveMessage: () -> Unit,
     onPin: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onDownloadMedia: (() -> Unit)? = null,
+    onAddAudioToPlaylist: (() -> Unit)? = null
 ) {
     val kColors = LocalKDriveColors.current
     val canCopyText = message.text.isNotBlank() || message.fileName.isNotBlank()
     val canEdit = allowEdit && message.mediaType == MessageMediaType.TEXT && message.text.isNotBlank()
+    val isDownloadableMedia = message.mediaType in setOf(
+        MessageMediaType.PHOTO,
+        MessageMediaType.VIDEO,
+        MessageMediaType.VOICE,
+        MessageMediaType.AUDIO,
+        MessageMediaType.DOCUMENT
+    ) && (message.tdFileId > 0 || !message.localPath.isNullOrBlank())
+    val lowerFile = message.fileName.lowercase()
+    val isAudioAddable = message.mediaType == MessageMediaType.AUDIO ||
+        (message.mediaType == MessageMediaType.DOCUMENT &&
+            (message.mimeType.startsWith("audio/", ignoreCase = true) ||
+                lowerFile.endsWith(".mp3") || lowerFile.endsWith(".m4a") ||
+                lowerFile.endsWith(".flac") || lowerFile.endsWith(".wav") ||
+                lowerFile.endsWith(".aac") || lowerFile.endsWith(".ogg")))
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -165,6 +183,30 @@ fun MessageActionSheet(
                     onSaveMessage()
                 }
             )
+            if (isDownloadableMedia && onDownloadMedia != null) {
+                MessageActionRow(
+                    icon = Icons.Rounded.Download,
+                    label = "Download to Transfers",
+                    tint = kColors.telegramAccent,
+                    tag = "msg_action_download",
+                    onClick = {
+                        onDismiss()
+                        onDownloadMedia()
+                    }
+                )
+            }
+            if (isAudioAddable && onAddAudioToPlaylist != null) {
+                MessageActionRow(
+                    icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                    label = "Add to Music Playlist",
+                    tint = kColors.telegramAccent,
+                    tag = "msg_action_add_playlist",
+                    onClick = {
+                        onDismiss()
+                        onAddAudioToPlaylist()
+                    }
+                )
+            }
             if (allowPin) {
                 MessageActionRow(
                     icon = Icons.Rounded.PushPin,
@@ -372,7 +414,7 @@ fun ForwardChatPickerSheet(
                         ) {
                             if (searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Send to...",
+                                    text = "Search",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = Color(0xFF8E95A2)
                                 )

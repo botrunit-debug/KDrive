@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_kdrive_launcher_1796363168106"
+        android:width="82dp"
+        android:height="80dp"
+        android:drawable="@drawable/ic_kdrive_tg_launcher"
         android:gravity="center" />
 </layer-list>

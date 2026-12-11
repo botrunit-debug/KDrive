@@ -67,15 +67,22 @@ class Cs3StreamEngine {
         currentFile: CloudFileEntity,
         allFiles: List<CloudFileEntity>
     ): List<Cs3Episode> {
-        val videos = allFiles
+        val filtered = allFiles
             .filter {
                 it.category == FileCategory.VIDEO.name ||
+                    it.mimeType.startsWith("video/", ignoreCase = true) ||
                     it.name.lowercase().let { n ->
-                        n.endsWith(".mp4") || n.endsWith(".mkv") || n.endsWith(".ts") || n.endsWith(".m3u8")
+                        n.endsWith(".mp4") || n.endsWith(".mkv") || n.endsWith(".ts") ||
+                            n.endsWith(".m3u8") || n.endsWith(".mov") || n.endsWith(".webm") ||
+                            n.endsWith(".avi") || n.endsWith(".3gp") || n.endsWith(".flv")
                     }
             }
             .distinctBy { it.id }
-            .ifEmpty { listOf(currentFile) }
+        val videos = when {
+            filtered.any { it.id == currentFile.id } -> filtered
+            currentFile.id.startsWith("chat_") -> listOf(currentFile) + filtered.filter { it.telegramChatId == currentFile.telegramChatId }
+            else -> listOf(currentFile) + filtered
+        }
 
         return videos.mapIndexed { idx, file ->
             Cs3Episode(

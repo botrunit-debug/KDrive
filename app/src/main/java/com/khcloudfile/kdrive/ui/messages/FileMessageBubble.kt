@@ -63,13 +63,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.khcloudfile.kdrive.data.telegram.MessageReactionUi
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
-import com.khcloudfile.kdrive.ui.theme.VioletBubbleStart
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkIncoming
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkOutgoingEnd
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkOutgoingStart
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramLightOutgoing
+import com.khcloudfile.kdrive.ui.theme.TelegramLightReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramPrimaryBlue
 import java.io.File
 import kotlin.math.roundToInt
-
-private val OutgoingFileGradientStart = Color(0xFF8A2BE2)
-private val OutgoingFileGradientEnd = Color(0xFF6A0DAD)
-private val IncomingFileDarkBg = Color(0xFF1E1E24)
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -122,29 +124,34 @@ fun FileMessageBubble(
     val haptics = LocalHapticFeedback.current
 
     val backgroundBrush = when {
-        isOutgoing && gradientBubblesEnabled -> Brush.linearGradient(
-            listOf(OutgoingFileGradientStart, OutgoingFileGradientEnd)
+        isOutgoing && isDark && gradientBubblesEnabled -> Brush.linearGradient(
+            listOf(TelegramDarkOutgoingStart, TelegramDarkOutgoingEnd)
         )
-        isOutgoing -> SolidColor(OutgoingFileGradientEnd)
-        isDark -> SolidColor(IncomingFileDarkBg)
+        isOutgoing && isDark -> SolidColor(TelegramDarkOutgoingEnd)
+        isOutgoing -> SolidColor(TelegramLightOutgoing)
+        isDark -> SolidColor(TelegramDarkIncoming)
         else -> SolidColor(Color.White)
     }
 
     val primaryTextColor = when {
-        isOutgoing -> Color.White
+        isOutgoing && isDark -> Color.White
+        isOutgoing -> Color(0xFF101820)
         isDark -> Color(0xFFF3F4F6)
         else -> Color(0xFF101820)
     }
     val secondaryMetaColor = when {
-        isOutgoing -> Color.White.copy(alpha = 0.78f)
-        isDark -> Color(0xFF8E95A2)
+        isOutgoing && isDark -> Color(0xFFA9C3DD)
+        isOutgoing -> Color(0xFF4B7E4D)
+        isDark -> Color(0xFF7D8E9E)
         else -> Color(0xFF6B7C8C)
     }
     val menuIconTint = when {
-        isOutgoing -> Color.White.copy(alpha = 0.85f)
-        isDark -> Color(0xFF8E95A2)
+        isOutgoing && isDark -> Color.White.copy(alpha = 0.82f)
+        isOutgoing -> Color(0xFF4B7E4D)
+        isDark -> Color(0xFF7D8E9E)
         else -> Color(0xFF6B7C8C)
     }
+    val outgoingAccent = if (isDark) Color(0xFF64B5F6) else TelegramLightReadTick
 
     Surface(
         modifier = modifier
@@ -195,14 +202,14 @@ fun FileMessageBubble(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Forward,
                         contentDescription = "Forwarded",
-                        tint = if (isOutgoing) Color.White.copy(alpha = 0.85f) else VioletBubbleStart,
+                        tint = if (isOutgoing) outgoingAccent else TelegramPrimaryBlue,
                         modifier = Modifier.size(14.dp)
                     )
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Forwarded from $forwardedFromTitle",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else VioletBubbleStart,
+                        color = if (isOutgoing) outgoingAccent else TelegramPrimaryBlue,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -230,12 +237,12 @@ fun FileMessageBubble(
                         Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = if (isOutgoing) Color.White.copy(alpha = 0.16f) else VioletBubbleStart.copy(alpha = 0.2f)
+                            color = if (isOutgoing) outgoingAccent.copy(alpha = 0.16f) else TelegramPrimaryBlue.copy(alpha = 0.18f)
                         ) {
                             Text(
                                 text = senderRoleBadge,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (isOutgoing) Color.White else VioletBubbleStart,
+                                color = if (isOutgoing) outgoingAccent else TelegramPrimaryBlue,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -251,7 +258,12 @@ fun FileMessageBubble(
                         .padding(bottom = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
-                            if (isOutgoing || isDark) Color.White.copy(alpha = 0.12f) else kColors.telegramAccent.copy(alpha = 0.1f)
+                            when {
+                                isOutgoing && isDark -> Color.White.copy(alpha = 0.10f)
+                                isOutgoing -> TelegramLightReadTick.copy(alpha = 0.12f)
+                                isDark -> Color.White.copy(alpha = 0.08f)
+                                else -> TelegramPrimaryBlue.copy(alpha = 0.10f)
+                            }
                         )
                         .padding(horizontal = 8.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -261,7 +273,7 @@ fun FileMessageBubble(
                             .width(2.5.dp)
                             .height(26.dp)
                             .background(
-                                if (isOutgoing) Color.White else kColors.telegramAccent,
+                                if (isOutgoing) outgoingAccent else TelegramPrimaryBlue,
                                 RoundedCornerShape(2.dp)
                             )
                     )
@@ -270,7 +282,7 @@ fun FileMessageBubble(
                         Text(
                             text = replyToSenderName ?: "Reply",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (isOutgoing) Color.White else kColors.telegramAccent,
+                            color = if (isOutgoing) outgoingAccent else TelegramPrimaryBlue,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -296,7 +308,7 @@ fun FileMessageBubble(
                 if (isOutgoing) {
                     Surface(
                         shape = CircleShape,
-                        color = Color.White,
+                        color = if (isDark) Color(0xFF4BA3E3) else TelegramLightReadTick,
                         modifier = Modifier
                             .size(46.dp)
                             .align(Alignment.CenterVertically)
@@ -305,7 +317,7 @@ fun FileMessageBubble(
                             Icon(
                                 imageVector = if (isDownloaded) Icons.AutoMirrored.Rounded.InsertDriveFile else Icons.Rounded.ArrowDownward,
                                 contentDescription = if (isDownloaded) "Open file" else "Download or stream file",
-                                tint = OutgoingFileGradientEnd,
+                                tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -410,14 +422,14 @@ fun FileMessageBubble(
             if (caption.isNotBlank()) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = formatFileBubbleCaption(caption, if (isOutgoing) Color(0xFFBCE3FF) else mentionColor),
+                    text = formatFileBubbleCaption(caption, if (isOutgoing) outgoingAccent else mentionColor),
                     style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 20.sp),
                     color = primaryTextColor
                 )
             }
 
             // Emoji Reactions Row
-            if (reactions.isNotEmpty() || isChannel) {
+            if (reactions.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(6.dp))
                 val quickEmojis = remember(reactions) {
                     val base = mutableListOf("👍", "❤️", "🔥")
@@ -516,7 +528,8 @@ fun FileMessageBubble(
                         contentDescription = if (isRead) "Read" else "Sent",
                         tint = when {
                             isFailed -> MaterialTheme.colorScheme.error
-                            isRead -> Color.White
+                            isRead && isDark -> TelegramDarkReadTick
+                            isRead -> TelegramLightReadTick
                             else -> secondaryMetaColor
                         },
                         modifier = Modifier.size(15.dp)

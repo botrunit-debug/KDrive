@@ -4,12 +4,19 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.view.ContextThemeWrapper
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,6 +26,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -66,6 +74,7 @@ import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Campaign
@@ -74,6 +83,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.EmojiEmotions
 import androidx.compose.material.icons.rounded.Flag
@@ -81,6 +91,7 @@ import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Mic
@@ -117,6 +128,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -126,11 +138,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -152,7 +167,10 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.emoji2.emojipicker.EmojiPickerView
 import coil.compose.AsyncImage
 import com.khcloudfile.kdrive.core.Formatters
 import com.khcloudfile.kdrive.data.local.db.ChatCategory
@@ -170,10 +188,20 @@ import com.khcloudfile.kdrive.data.telegram.PollOptionUi
 import com.khcloudfile.kdrive.data.telegram.RecentLocalFileUi
 import com.khcloudfile.kdrive.data.telegram.ReplyButtonUi
 import com.khcloudfile.kdrive.ui.preview.AudioPlaybackState
-import com.khcloudfile.kdrive.ui.theme.DarkIncomingBubble
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
-import com.khcloudfile.kdrive.ui.theme.VioletBubbleEnd
-import com.khcloudfile.kdrive.ui.theme.VioletBubbleStart
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkBackground
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkElevated
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkIncoming
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkOutgoingEnd
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkOutgoingStart
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkSurface
+import com.khcloudfile.kdrive.ui.theme.TelegramLightOutgoing
+import com.khcloudfile.kdrive.ui.theme.TelegramLightReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramLightWallpaperBottom
+import com.khcloudfile.kdrive.ui.theme.TelegramLightWallpaperTop
+import com.khcloudfile.kdrive.ui.theme.TelegramPrimaryBlue
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -269,6 +297,11 @@ fun ChatConversationScreen(
     onSendArticle: (String, String) -> Unit = { _, _ -> },
     onPlayChatAudio: (ChatMessageUi, Boolean) -> Unit = { _, _ -> },
     onFindMusic: () -> Unit = {},
+    pinnedMessage: ChatMessageUi? = null,
+    onUnpinMessage: (ChatMessageUi) -> Unit = {},
+    onAddAudioToPlaylist: (ChatMessageUi) -> Unit = {},
+    onDownloadMedia: ((ChatMessageUi) -> Unit)? = null,
+    onCycleVoiceSpeed: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -291,6 +324,8 @@ fun ChatConversationScreen(
     var showReportDialog by remember { mutableStateOf(false) }
     var showLeaveConfirm by remember { mutableStateOf(false) }
     var showBotCommandsPopup by remember(chat.chatId) { mutableStateOf(false) }
+    var highlightedMessageId by remember(chat.chatId) { mutableStateOf<Long?>(null) }
+    var searchMatchIndex by remember(chat.chatId) { mutableIntStateOf(0) }
 
     // Long-press contextual selection & reaction state
     var selectedMessageIds by remember(chat.chatId) { mutableStateOf<Set<Long>>(emptySet()) }
@@ -328,10 +363,22 @@ fun ChatConversationScreen(
             .toList()
     }
 
+    LaunchedEffect(highlightedMessageId) {
+        if (highlightedMessageId != null) {
+            delay(1500)
+            highlightedMessageId = null
+        }
+    }
+
+    LaunchedEffect(extras.inChatSearchResults) {
+        searchMatchIndex = 0
+    }
+
     LaunchedEffect(scrollToMessageId, reversedMessages.size) {
         if (scrollToMessageId != null) {
             val idx = reversedMessages.indexOfFirst { it.id == scrollToMessageId }
             if (idx >= 0) {
+                highlightedMessageId = scrollToMessageId
                 listState.animateScrollToItem(idx)
             }
             onScrolledToMessage()
@@ -379,11 +426,11 @@ fun ChatConversationScreen(
     val chatBackdropBrush = remember(isDark) {
         if (isDark) {
             Brush.verticalGradient(
-                listOf(Color(0xFF0A0F1A), Color(0xFF0F172A), Color(0xFF090E18))
+                listOf(TelegramDarkBackground, Color(0xFF101926), TelegramDarkBackground)
             )
         } else {
             Brush.verticalGradient(
-                listOf(Color(0xFFD6E4F0), Color(0xFFE3EDF6), Color(0xFFDCE8F3))
+                listOf(TelegramLightWallpaperTop, Color(0xFFCCE0C9), TelegramLightWallpaperBottom)
             )
         }
     }
@@ -392,7 +439,7 @@ fun ChatConversationScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(if (isDark) Color(0xFF0A0F1A) else MaterialTheme.colorScheme.surface)
+            .background(if (isDark) TelegramDarkSurface else Color.White)
             .statusBarsPadding()
             .windowInsetsPadding(bottomUnionInsets)
             .consumeWindowInsets(bottomUnionInsets)
@@ -408,7 +455,13 @@ fun ChatConversationScreen(
         val canDeleteSelection = !isChannel || channelRights.canDelete
 
         Surface(
-            color = if (isSelectionMode) Color(0xFF121922) else if (isDark) Color(0xFF17212B) else MaterialTheme.colorScheme.surface,
+            color = if (isSelectionMode) {
+                if (isDark) TelegramDarkElevated else Color(0xFFEAF3FC)
+            } else if (isDark) {
+                TelegramDarkSurface
+            } else {
+                Color.White
+            },
             tonalElevation = 2.dp
         ) {
             Column {
@@ -522,17 +575,27 @@ fun ChatConversationScreen(
                                     else -> "last seen recently"
                                 }
                             }
-                            Text(
-                                text = subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = when {
-                                    typingStatus != null -> kColors.onlineGreen
-                                    isPrivate && chat.isOnline -> kColors.onlineGreen
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (typingStatus != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    ChatHeaderTypingDots(color = TelegramPrimaryBlue)
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TelegramPrimaryBlue,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (isPrivate && chat.isOnline) TelegramPrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -670,7 +733,7 @@ fun ChatConversationScreen(
                         OutlinedTextField(
                             value = extras.inChatSearchQuery,
                             onValueChange = onSearchQueryChange,
-                            placeholder = { Text("Search messages in ${chat.title}...") },
+                            placeholder = { Text("Search") },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             trailingIcon = {
@@ -696,11 +759,58 @@ fun ChatConversationScreen(
                                 Text("Searching...", style = MaterialTheme.typography.labelSmall)
                             }
                         } else if (extras.inChatSearchQuery.isNotBlank() && extras.inChatSearchResults.isNotEmpty()) {
+                            val totalMatches = extras.inChatSearchResults.size
+                            val clampedIdx = searchMatchIndex.coerceIn(0, (totalMatches - 1).coerceAtLeast(0))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${clampedIdx + 1} / $totalMatches matches",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TelegramPrimaryBlue,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        val next = (clampedIdx - 1).coerceAtLeast(0)
+                                        searchMatchIndex = next
+                                        val hit = extras.inChatSearchResults.getOrNull(next)
+                                        val idx = hit?.let { h -> reversedMessages.indexOfFirst { it.id == h.id } } ?: -1
+                                        if (idx >= 0 && hit != null) {
+                                            highlightedMessageId = hit.id
+                                            scope.launch { listState.animateScrollToItem(idx) }
+                                        }
+                                    },
+                                    enabled = clampedIdx > 0,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.KeyboardArrowUp, contentDescription = "Previous match", tint = TelegramPrimaryBlue)
+                                }
+                                IconButton(
+                                    onClick = {
+                                        val next = (clampedIdx + 1).coerceAtMost(totalMatches - 1)
+                                        searchMatchIndex = next
+                                        val hit = extras.inChatSearchResults.getOrNull(next)
+                                        val idx = hit?.let { h -> reversedMessages.indexOfFirst { it.id == h.id } } ?: -1
+                                        if (idx >= 0 && hit != null) {
+                                            highlightedMessageId = hit.id
+                                            scope.launch { listState.animateScrollToItem(idx) }
+                                        }
+                                    },
+                                    enabled = clampedIdx < totalMatches - 1,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Next match", tint = TelegramPrimaryBlue)
+                                }
+                            }
                             LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 200.dp)
-                                    .padding(top = 6.dp),
+                                    .heightIn(max = 180.dp)
+                                    .padding(top = 4.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 items(extras.inChatSearchResults, key = { "srch_${it.id}" }) { hit ->
@@ -714,6 +824,7 @@ fun ChatConversationScreen(
                                                 val idx = reversedMessages.indexOfFirst { it.id == hit.id }
                                                 onCloseSearch()
                                                 if (idx >= 0) {
+                                                    highlightedMessageId = hit.id
                                                     scope.launch { listState.animateScrollToItem(idx) }
                                                 }
                                             }
@@ -726,7 +837,7 @@ fun ChatConversationScreen(
                                                 Text(
                                                     text = hit.senderName,
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = kColors.telegramAccent
+                                                    color = TelegramPrimaryBlue
                                                 )
                                                 Text(
                                                     text = hit.text.ifBlank { hit.fileName },
@@ -753,8 +864,93 @@ fun ChatConversationScreen(
         }
 
         HorizontalDivider(
-            color = if (isDark) Color(0xFF0E1621) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+            color = if (isDark) Color(0xFF0A1018) else Color(0xFFD8E2DC)
         )
+
+        // Original Telegram Pinned Message Banner
+        androidx.compose.animation.AnimatedVisibility(
+            visible = pinnedMessage != null,
+            enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+        ) {
+            pinnedMessage?.let { pinned ->
+                Surface(
+                    color = if (isDark) TelegramDarkSurface else Color.White,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            val idx = reversedMessages.indexOfFirst { it.id == pinned.id }
+                            if (idx >= 0) {
+                                highlightedMessageId = pinned.id
+                                scope.launch { listState.animateScrollToItem(idx) }
+                            }
+                        }
+                        .testTag("chat_pinned_banner")
+                ) {
+                    Column {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(30.dp)
+                                    .background(TelegramPrimaryBlue, RoundedCornerShape(2.dp))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Pinned Message",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TelegramPrimaryBlue,
+                                    maxLines = 1
+                                )
+                                val pinnedSnippet = pinned.text.ifBlank {
+                                    pinned.fileName.ifBlank {
+                                        when (pinned.mediaType) {
+                                            MessageMediaType.PHOTO -> "Photo"
+                                            MessageMediaType.VIDEO -> "Video"
+                                            MessageMediaType.VOICE -> "Voice message"
+                                            MessageMediaType.AUDIO -> "Audio"
+                                            MessageMediaType.STICKER -> "Sticker"
+                                            else -> "Message"
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = pinnedSnippet,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (!isChannel || channelRights.canPin) {
+                                IconButton(
+                                    onClick = { onUnpinMessage(pinned) },
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .testTag("chat_pinned_unpin_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Close,
+                                        contentDescription = "Unpin message",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider(
+                            color = if (isDark) Color(0xFF0A1018) else Color(0xFFE6EAEF)
+                        )
+                    }
+                }
+            }
+        }
 
         // Message Canvas
         Box(
@@ -765,27 +961,86 @@ fun ChatConversationScreen(
         ) {
             if (doodleWallpaperEnabled) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val motifColor = if (isDark) Color.White.copy(alpha = 0.035f) else Color(0xFF334155).copy(alpha = 0.055f)
-                    val step = 110f
-                    var y = 36f
+                    val motifColor = if (isDark) Color.White.copy(alpha = 0.042f) else Color(0xFF2D4334).copy(alpha = 0.06f)
+                    val step = 118f
+                    var y = 38f
                     var row = 0
                     while (y < size.height + step) {
-                        var x = if (row % 2 == 0) 28f else 78f
+                        var x = if (row % 2 == 0) 32f else 88f
+                        var col = 0
                         while (x < size.width + step) {
-                            when ((row + (x / step).toInt()) % 3) {
-                                0 -> drawCircle(color = motifColor, radius = 14f, center = Offset(x, y), style = Stroke(2.2f))
-                                1 -> drawLine(color = motifColor, start = Offset(x - 10f, y - 10f), end = Offset(x + 10f, y + 10f), strokeWidth = 2.2f)
-                                else -> drawArc(
-                                    color = motifColor,
-                                    startAngle = 20f,
-                                    sweepAngle = 210f,
-                                    useCenter = false,
-                                    topLeft = Offset(x - 12f, y - 12f),
-                                    size = androidx.compose.ui.geometry.Size(24f, 24f),
-                                    style = Stroke(2.2f)
-                                )
+                            when ((row * 3 + col) % 5) {
+                                0 -> {
+                                    // Mini 4-point sparkle star
+                                    val r = 10f
+                                    val p = Path().apply {
+                                        moveTo(x, y - r)
+                                        quadraticTo(x, y, x + r, y)
+                                        quadraticTo(x, y, x, y + r)
+                                        quadraticTo(x, y, x - r, y)
+                                        quadraticTo(x, y, x, y - r)
+                                        close()
+                                    }
+                                    drawPath(p, color = motifColor, style = Stroke(2f))
+                                }
+                                1 -> {
+                                    // Chat bubble cloud
+                                    drawRoundRect(
+                                        color = motifColor,
+                                        topLeft = Offset(x - 11f, y - 8f),
+                                        size = androidx.compose.ui.geometry.Size(22f, 15f),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(7f, 7f),
+                                        style = Stroke(2f)
+                                    )
+                                }
+                                2 -> {
+                                    // Crescent moon
+                                    drawArc(
+                                        color = motifColor,
+                                        startAngle = 35f,
+                                        sweepAngle = 225f,
+                                        useCenter = false,
+                                        topLeft = Offset(x - 10f, y - 10f),
+                                        size = androidx.compose.ui.geometry.Size(20f, 20f),
+                                        style = Stroke(2.1f)
+                                    )
+                                }
+                                3 -> {
+                                    // Music note
+                                    drawCircle(
+                                        color = motifColor,
+                                        radius = 4.5f,
+                                        center = Offset(x - 4f, y + 6f),
+                                        style = Stroke(2f)
+                                    )
+                                    drawLine(
+                                        color = motifColor,
+                                        start = Offset(x + 0.5f, y + 6f),
+                                        end = Offset(x + 0.5f, y - 9f),
+                                        strokeWidth = 2f
+                                    )
+                                    drawLine(
+                                        color = motifColor,
+                                        start = Offset(x + 0.5f, y - 9f),
+                                        end = Offset(x + 8f, y - 5f),
+                                        strokeWidth = 2f
+                                    )
+                                }
+                                else -> {
+                                    // Rotated diamond
+                                    val r = 9f
+                                    val p = Path().apply {
+                                        moveTo(x, y - r)
+                                        lineTo(x + r, y)
+                                        lineTo(x, y + r)
+                                        lineTo(x - r, y)
+                                        close()
+                                    }
+                                    drawPath(p, color = motifColor, style = Stroke(2f))
+                                }
                             }
                             x += step
+                            col++
                         }
                         y += step
                         row++
@@ -851,14 +1106,20 @@ fun ChatConversationScreen(
                                 (newerMsg.dateSec - msg.dateSec) > 300
 
                             val showDatePill = olderMsg == null || !sameDayAsOlder
-                            val fallbackChatAvatar = if (isPrivate || isBot || isChannel) chat.avatarPath else null
-                            val resolvedAvatar = msg.senderAvatarPath ?: fallbackChatAvatar
+                            val resolvedAvatar = if (isGroup) msg.senderAvatarPath else null
                             val showSenderName = !msg.isOutgoing && isFirstInGroup && (isGroup || isChannel)
                             val isPlayingThisVoice = audioPlaybackState.activeFile?.telegramChatId == msg.chatId &&
                                 audioPlaybackState.activeFile?.telegramMessageId == msg.id &&
                                 audioPlaybackState.isPlaying
 
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                            val isAddedToPlaylist = msg.mediaType == MessageMediaType.AUDIO &&
+                                audioPlaybackState.queue.any { it.cloudFile.id == "chat_${msg.chatId}_${msg.id}" }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .animateItem()
+                            ) {
                                 if (showDatePill && msg.dateSec > 0) {
                                     DateSeparatorPill(
                                         label = formatDateHeader(msg.dateSec),
@@ -876,6 +1137,7 @@ fun ChatConversationScreen(
 
                                 MessageBubbleRow(
                                     msg = msg,
+                                    isGroup = isGroup,
                                     isChannel = isChannel,
                                     isBot = isBot,
                                     hasLinkedComments = isChannel && (msg.replyCount > 0 || linkedChatId != 0L),
@@ -887,6 +1149,9 @@ fun ChatConversationScreen(
                                     showSenderName = showSenderName,
                                     isSelectionMode = isSelectionMode,
                                     isSelected = msg.id in selectedMessageIds,
+                                    isHighlighted = highlightedMessageId == msg.id,
+                                    isAddedToPlaylist = isAddedToPlaylist,
+                                    voicePlaybackSpeed = audioPlaybackState.playbackSpeed,
                                     isPlayingVoice = isPlayingThisVoice,
                                     isThisAudioLoaded = isPlayingThisAudio,
                                     isThisAudioPlaying = isPlayingThisAudio && audioPlaybackState.isPlaying,
@@ -895,8 +1160,11 @@ fun ChatConversationScreen(
                                     audioPositionMs = if (isPlayingThisAudio) audioPlaybackState.positionMs else 0L,
                                     audioDurationMs = if (isPlayingThisAudio && audioPlaybackState.durationMs > 0L) audioPlaybackState.durationMs else msg.durationSec * 1000L,
                                     onPlayVoiceNote = { onPlayVoiceNote(msg) },
+                                    onCycleVoiceSpeed = onCycleVoiceSpeed,
                                     onToggleAudioInline = { onPlayChatAudio(msg, false) },
                                     onOpenAudioFullScreen = { onPlayChatAudio(msg, true) },
+                                    onAddAudioToPlaylist = { onAddAudioToPlaylist(msg) },
+                                    onDownloadMedia = onDownloadMedia?.let { fn -> { fn(msg) } },
                                     onFindMusic = onFindMusic,
                                     onVotePoll = { optIdx -> onVotePoll(msg, optIdx) },
                                     onOpenAttachment = { onOpenMediaOrFile(msg) },
@@ -971,30 +1239,47 @@ fun ChatConversationScreen(
 
             androidx.compose.animation.AnimatedVisibility(
                 visible = showScrollToBottom,
-                enter = fadeIn() + scaleIn(),
-                exit = fadeOut() + scaleOut(),
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.8f),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.8f),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 14.dp, bottom = 14.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isDark) Color(0xEE1F2C39) else Color.White,
-                    tonalElevation = 4.dp,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .clickable {
-                            scope.launch { listState.animateScrollToItem(0) }
+                Box(contentAlignment = Alignment.TopCenter) {
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isDark) TelegramDarkSurface else Color.White,
+                        tonalElevation = 4.dp,
+                        shadowElevation = 4.dp,
+                        modifier = Modifier
+                            .padding(top = if (chat.unreadCount > 0) 10.dp else 0.dp)
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                scope.launch { listState.animateScrollToItem(0) }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = "Scroll to latest message",
+                                tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+                            )
                         }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Scroll to latest message",
-                            tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-                        )
+                    }
+                    if (chat.unreadCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = TelegramPrimaryBlue,
+                            shadowElevation = 2.dp
+                        ) {
+                            Text(
+                                text = if (chat.unreadCount > 99) "99+" else chat.unreadCount.toString(),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1162,7 +1447,9 @@ fun ChatConversationScreen(
             onSaveMessage = { onSaveMessage(targetMsg) },
             onPin = { onPin(targetMsg) },
             onEdit = { onEdit(targetMsg) },
-            onDelete = { onDelete(targetMsg) }
+            onDelete = { onDelete(targetMsg) },
+            onDownloadMedia = onDownloadMedia?.let { fn -> { fn(targetMsg) } },
+            onAddAudioToPlaylist = { onAddAudioToPlaylist(targetMsg) }
         )
     }
 
@@ -1457,34 +1744,64 @@ private fun ChatComposerBar(
     }
 
     Surface(
-        color = if (isDark) Color(0xFF0E1624) else MaterialTheme.colorScheme.surface,
+        color = if (isDark) TelegramDarkSurface else Color.White,
         tonalElevation = 3.dp
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            // Emoji Quick Picker Row
-            androidx.compose.animation.AnimatedVisibility(visible = showEmojiBar) {
-                Row(
+            // Original Telegram Inline Emoji Drawer (Quick row + Full Android EmojiPickerView)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = showEmojiBar,
+                enter = expandVertically(tween(200)) + fadeIn(tween(180)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+            ) {
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(if (isDark) Color(0xFF151F2E) else Color(0xFFF3F6FA))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .background(if (isDark) TelegramDarkBackground else Color(0xFFF3F6FA))
                 ) {
-                    listOf("😀", "😂", "❤️", "🔥", "👍", "👏", "😍", "🥳", "🎵", "🎧", "✨", "🙏", "😎", "⚡").forEach { em ->
-                        Text(
-                            text = em,
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable {
-                                    val updated = "$messageDraft$em"
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("😀", "😂", "❤️", "🔥", "👍", "👏", "😍", "🥳", "🎵", "🎧", "✨", "🙏", "😎", "⚡").forEach { em ->
+                            Text(
+                                text = em,
+                                style = MaterialTheme.typography.titleLarge,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        val updated = "$messageDraft$em"
+                                        messageDraft = updated
+                                        onDraftChange(updated)
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            val themedCtx = ContextThemeWrapper(
+                                ctx,
+                                if (isDark) android.R.style.Theme_DeviceDefault_NoActionBar
+                                else android.R.style.Theme_DeviceDefault_Light_NoActionBar
+                            )
+                            EmojiPickerView(themedCtx).apply {
+                                emojiGridColumns = 8
+                                setOnEmojiPickedListener { item ->
+                                    val updated = "$messageDraft${item.emoji}"
                                     messageDraft = updated
                                     onDraftChange(updated)
                                 }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        )
-                    }
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(230.dp)
+                            .testTag("composer_emoji_picker")
+                    )
                 }
             }
 
@@ -1555,20 +1872,21 @@ private fun ChatComposerBar(
             }
 
             HorizontalDivider(
-                color = if (isDark) Color(0xFF16202F) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                thickness = 0.5.dp,
+                color = if (isDark) Color(0xFF0E1621) else Color(0xFFE0E5EB)
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.Bottom
             ) {
                 if (isBot && botMenuButton != null) {
                     Surface(
                         shape = RoundedCornerShape(18.dp),
-                        color = VioletBubbleStart,
+                        color = TelegramPrimaryBlue,
                         modifier = Modifier
-                            .padding(end = 6.dp, bottom = 5.dp)
+                            .padding(end = 4.dp, bottom = 6.dp)
                             .clip(RoundedCornerShape(18.dp))
                             .clickable { onOpenBotWebApp(botMenuButton.url, botMenuButton.text) }
                             .testTag("bot_menu_webapp_btn")
@@ -1595,18 +1913,26 @@ private fun ChatComposerBar(
                         Icon(
                             imageVector = Icons.Rounded.Menu,
                             contentDescription = "Bot commands",
-                            tint = VioletBubbleStart
+                            tint = TelegramPrimaryBlue
                         )
                     }
                 }
 
                 if (isRecordingVoice) {
+                    val recTransition = rememberInfiniteTransition(label = "voice_rec_pulse")
+                    val recAlpha by recTransition.animateFloat(
+                        initialValue = 1f,
+                        targetValue = 0.25f,
+                        animationSpec = infiniteRepeatable(tween(550), RepeatMode.Reverse),
+                        label = "rec_dot_alpha"
+                    )
                     Surface(
                         modifier = Modifier
                             .weight(1f)
-                            .height(48.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.16f)
+                            .padding(vertical = 2.dp)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
                     ) {
                         Row(
                             modifier = Modifier
@@ -1614,11 +1940,12 @@ private fun ChatComposerBar(
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.error,
-                                modifier = Modifier.size(20.dp)
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .alpha(recAlpha)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.error)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             val mins = recordingSeconds / 60
@@ -1632,151 +1959,144 @@ private fun ChatComposerBar(
                         }
                     }
                 } else {
-                    Surface(
+                    Row(
                         modifier = Modifier
                             .weight(1f)
                             .widthIn(min = 0.dp),
-                        shape = RoundedCornerShape(24.dp),
-                        color = if (isDark) Color(0xFF1A2332) else Color(0xFFF1F4F8)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        IconButton(
+                            onClick = { showEmojiBar = !showEmojiBar },
+                            modifier = Modifier.testTag("chat_emoji_toggle_btn")
                         ) {
-                            IconButton(
-                                onClick = { showEmojiBar = !showEmojiBar },
-                                modifier = Modifier.size(38.dp).testTag("chat_emoji_toggle_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.EmojiEmotions,
-                                    contentDescription = "Emoji",
-                                    tint = if (showEmojiBar) VioletBubbleStart else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
+                            Icon(
+                                imageVector = Icons.Rounded.EmojiEmotions,
+                                contentDescription = "Emoji",
+                                tint = if (showEmojiBar) TelegramPrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(horizontal = 2.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (messageDraft.isEmpty()) {
+                                Text(
+                                    text = if (isBot) "Message or /command" else "Message",
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
                                 )
                             }
-                            Box(
+                            BasicTextField(
+                                value = messageDraft,
+                                onValueChange = {
+                                    messageDraft = it
+                                    onDraftChange(it)
+                                },
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                cursorBrush = SolidColor(TelegramPrimaryBlue),
+                                maxLines = 5,
                                 modifier = Modifier
-                                    .weight(1f)
-                                    .padding(horizontal = 4.dp, vertical = 8.dp),
-                                contentAlignment = Alignment.CenterStart
+                                    .fillMaxWidth()
+                                    .testTag("chat_message_input")
+                            )
+                        }
+                        if (isBot && botCommands.isNotEmpty() && messageDraft.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = TelegramPrimaryBlue.copy(alpha = 0.14f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onToggleBotCommandsPopup)
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
-                                if (messageDraft.isEmpty()) {
-                                    Text(
-                                        text = if (isBot) "Message or /command" else "Message",
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                BasicTextField(
-                                    value = messageDraft,
-                                    onValueChange = {
-                                        messageDraft = it
-                                        onDraftChange(it)
-                                    },
-                                    textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(VioletBubbleStart),
-                                    maxLines = 5,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("chat_message_input")
-                                )
+                                Text("/", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = TelegramPrimaryBlue)
                             }
-                            if (isBot && botCommands.isNotEmpty() && messageDraft.isEmpty()) {
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.White.copy(alpha = 0.08f),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(onClick = onToggleBotCommandsPopup)
-                                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                                ) {
-                                    Text("/", style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold), color = kColors.telegramAccent)
-                                }
-                            }
-                            IconButton(
-                                onClick = onOpenAttachSheet,
-                                modifier = Modifier.size(38.dp).testTag("chat_attach_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AttachFile,
-                                    contentDescription = "Attach file",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
+                        }
+                        IconButton(
+                            onClick = onOpenAttachSheet,
+                            modifier = Modifier.testTag("chat_attach_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AttachFile,
+                                contentDescription = "Attach file",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .size(23.dp)
+                                    .graphicsLayer { rotationZ = -45f }
+                            )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                if (messageDraft.isNotBlank() && !isRecordingVoice) {
-                    Surface(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable {
-                                val outgoing = messageDraft
-                                messageDraft = ""
-                                showEmojiBar = false
-                                onSendText(outgoing)
-                            }
-                            .testTag("chat_send_btn"),
-                        shape = CircleShape,
-                        color = VioletBubbleStart
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                AnimatedContent(
+                    targetState = messageDraft.isNotBlank() && !isRecordingVoice,
+                    transitionSpec = {
+                        (fadeIn(tween(150)) + scaleIn(initialScale = 0.72f, animationSpec = tween(160))) togetherWith
+                            (fadeOut(tween(110)) + scaleOut(targetScale = 0.72f, animationSpec = tween(120)))
+                    },
+                    label = "composer_send_mic_morph"
+                ) { showSend ->
+                    if (showSend) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val outgoing = messageDraft
+                                    messageDraft = ""
+                                    showEmojiBar = false
+                                    onSendText(outgoing)
+                                }
+                                .testTag("chat_send_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Send,
                                 contentDescription = "Send message",
-                                tint = Color.White,
-                                modifier = Modifier.size(21.dp)
+                                tint = TelegramPrimaryBlue,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                    }
-                } else {
-                    Surface(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .pointerInput(chatId) {
-                                detectTapGestures(
-                                    onPress = {
-                                        if (!hasMicPermission()) {
-                                            onMicPermissionNeeded()
-                                            onRequestMicPermission()
-                                            return@detectTapGestures
-                                        }
-                                        onStartVoiceRecord()
-                                        val released = tryAwaitRelease()
-                                        if (released) {
-                                            onStopAndSendVoiceRecord()
-                                        } else {
-                                            onCancelVoiceRecord()
-                                        }
-                                    }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .then(
+                                    if (isRecordingVoice) Modifier.background(MaterialTheme.colorScheme.error)
+                                    else Modifier
                                 )
-                            }
-                            .testTag("chat_voice_mic_btn"),
-                        shape = CircleShape,
-                        color = if (isRecordingVoice) {
-                            MaterialTheme.colorScheme.error
-                        } else if (isDark) {
-                            Color(0xFF1A2332)
-                        } else {
-                            Color(0xFFEAF0F6)
-                        }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                                .pointerInput(chatId) {
+                                    detectTapGestures(
+                                        onPress = {
+                                            if (!hasMicPermission()) {
+                                                onMicPermissionNeeded()
+                                                onRequestMicPermission()
+                                                return@detectTapGestures
+                                            }
+                                            onStartVoiceRecord()
+                                            val released = tryAwaitRelease()
+                                            if (released) {
+                                                onStopAndSendVoiceRecord()
+                                            } else {
+                                                onCancelVoiceRecord()
+                                            }
+                                        }
+                                    )
+                                }
+                                .testTag("chat_voice_mic_btn"),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Rounded.Mic,
                                 contentDescription = "Hold to record voice message",
-                                tint = if (isRecordingVoice) Color.White else VioletBubbleStart,
-                                modifier = Modifier.size(23.dp)
+                                tint = if (isRecordingVoice) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
@@ -1856,6 +2176,7 @@ private fun DateSeparatorPill(
 @Composable
 private fun MessageBubbleRow(
     msg: ChatMessageUi,
+    isGroup: Boolean,
     isChannel: Boolean,
     isBot: Boolean,
     hasLinkedComments: Boolean,
@@ -1867,6 +2188,9 @@ private fun MessageBubbleRow(
     showSenderName: Boolean,
     isSelectionMode: Boolean,
     isSelected: Boolean,
+    isHighlighted: Boolean = false,
+    isAddedToPlaylist: Boolean = false,
+    voicePlaybackSpeed: Float = 1.0f,
     isPlayingVoice: Boolean,
     isThisAudioLoaded: Boolean,
     isThisAudioPlaying: Boolean,
@@ -1875,8 +2199,11 @@ private fun MessageBubbleRow(
     audioPositionMs: Long,
     audioDurationMs: Long,
     onPlayVoiceNote: () -> Unit,
+    onCycleVoiceSpeed: () -> Unit = {},
     onToggleAudioInline: () -> Unit,
     onOpenAudioFullScreen: () -> Unit,
+    onAddAudioToPlaylist: () -> Unit = {},
+    onDownloadMedia: (() -> Unit)? = null,
     onFindMusic: () -> Unit,
     onVotePoll: (Int) -> Unit,
     onOpenAttachment: () -> Unit,
@@ -1902,18 +2229,35 @@ private fun MessageBubbleRow(
     val triggerThresholdPx = with(density) { 48.dp.toPx() }
     var triggeredHaptic by remember(msg.id) { mutableStateOf(false) }
 
+    val highlightOverlayColor by animateColorAsState(
+        targetValue = if (isHighlighted) TelegramPrimaryBlue.copy(alpha = 0.28f) else Color.Transparent,
+        animationSpec = tween(320),
+        label = "msg_highlight_flash"
+    )
+
+    val outgoingTailColor = if (isDark) TelegramDarkOutgoingEnd else TelegramLightOutgoing
+    val incomingTailColor = if (isDark) TelegramDarkIncoming else Color.White
+
     val bubbleBrush = when {
-        isOutgoing && gradientBubblesEnabled -> Brush.linearGradient(listOf(VioletBubbleStart, VioletBubbleEnd))
-        isOutgoing -> SolidColor(VioletBubbleEnd)
-        !isOutgoing && isDark -> SolidColor(DarkIncomingBubble)
+        isOutgoing && isDark && gradientBubblesEnabled -> Brush.linearGradient(
+            listOf(TelegramDarkOutgoingStart, TelegramDarkOutgoingEnd)
+        )
+        isOutgoing && isDark -> SolidColor(TelegramDarkOutgoingEnd)
+        isOutgoing -> SolidColor(TelegramLightOutgoing)
+        !isOutgoing && isDark -> SolidColor(TelegramDarkIncoming)
         else -> SolidColor(Color.White)
     }
     val bubbleText = when {
-        isOutgoing -> Color.White
         isDark -> Color(0xFFF3F4F6)
         else -> Color(0xFF101820)
     }
-    val metaText = if (isOutgoing || isDark) Color.White.copy(alpha = 0.68f) else Color(0xFF6B7C8C)
+    val metaText = when {
+        isOutgoing && isDark -> Color.White.copy(alpha = 0.68f)
+        isOutgoing -> Color(0xFF4B7E4D)
+        isDark -> Color.White.copy(alpha = 0.62f)
+        else -> Color(0xFF6B7C8C)
+    }
+    val readTickTint = if (isDark) TelegramDarkReadTick else TelegramLightReadTick
 
     if (msg.mediaType == MessageMediaType.CALL || msg.mediaType == MessageMediaType.SYSTEM) {
         Box(
@@ -1956,17 +2300,17 @@ private fun MessageBubbleRow(
 
     val bubbleShape = if (isOutgoing) {
         RoundedCornerShape(
-            topStart = 18.dp,
-            topEnd = if (isFirstInGroup) 18.dp else 7.dp,
-            bottomStart = 18.dp,
-            bottomEnd = if (isLastInGroup) 4.dp else 7.dp
+            topStart = 16.dp,
+            topEnd = if (isFirstInGroup) 16.dp else 6.dp,
+            bottomStart = 16.dp,
+            bottomEnd = if (isLastInGroup) 2.dp else 6.dp
         )
     } else {
         RoundedCornerShape(
-            topStart = if (isFirstInGroup) 18.dp else 7.dp,
-            topEnd = 18.dp,
-            bottomStart = if (isLastInGroup) 4.dp else 7.dp,
-            bottomEnd = 18.dp
+            topStart = if (isFirstInGroup) 16.dp else 6.dp,
+            topEnd = 16.dp,
+            bottomStart = if (isLastInGroup) 2.dp else 6.dp,
+            bottomEnd = 16.dp
         )
     }
 
@@ -1983,13 +2327,14 @@ private fun MessageBubbleRow(
     val senderNameColor = if (isDark) {
         senderPalette[(abs(msg.senderId) % senderPalette.size).toInt()]
     } else {
-        kColors.telegramAccent
+        TelegramPrimaryBlue
     }
-    val mentionColor = if (isOutgoing) Color(0xFFBCE3FF) else kColors.telegramAccent
+    val mentionColor = if (isOutgoing && isDark) Color(0xFF7EC5FF) else TelegramPrimaryBlue
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
+            .background(highlightOverlayColor)
             .then(
                 if (isSelectionMode) {
                     Modifier.clickable(onClick = onClickBubble)
@@ -2078,7 +2423,8 @@ private fun MessageBubbleRow(
                     }
                 }
 
-                if (!isOutgoing) {
+                val showLeftAvatarSlot = !isOutgoing && isGroup
+                if (showLeftAvatarSlot) {
                     if (isLastInGroup) {
                         ChatAvatar(
                             title = msg.senderName,
@@ -2119,7 +2465,84 @@ private fun MessageBubbleRow(
                         max = if (isChannel) 326.dp else 306.dp
                     )
                 ) {
-                    if (msg.mediaType == MessageMediaType.DOCUMENT) {
+                    if (msg.mediaType == MessageMediaType.STICKER) {
+                        val stickerFile = msg.localPath?.takeIf { File(it).exists() }
+                            ?: msg.thumbnailPath?.takeIf { File(it).exists() }
+                        Box(
+                            modifier = Modifier
+                                .padding(
+                                    start = if (!isOutgoing) 6.dp else 0.dp,
+                                    end = if (isOutgoing) 6.dp else 0.dp
+                                )
+                                .onGloballyPositioned { coords ->
+                                    val pos = coords.positionInWindow()
+                                    val sz = coords.size
+                                    onBoundsChanged(
+                                        IntRect(
+                                            left = pos.x.roundToInt(),
+                                            top = pos.y.roundToInt(),
+                                            right = (pos.x + sz.width).roundToInt(),
+                                            bottom = (pos.y + sz.height).roundToInt()
+                                        )
+                                    )
+                                }
+                                .combinedClickable(
+                                    onClick = onClickBubble,
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onLongClickBubble()
+                                    }
+                                )
+                                .testTag("message_bubble_${msg.id}")
+                        ) {
+                            if (stickerFile != null) {
+                                AsyncImage(
+                                    model = File(stickerFile),
+                                    contentDescription = msg.text.ifBlank { "Sticker" },
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.size(164.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = msg.text.ifBlank { "🎨" },
+                                    fontSize = 64.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.Black.copy(alpha = 0.45f),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = formatMessageTime(msg.dateSec),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White
+                                    )
+                                    if (isOutgoing) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        val statusIcon = when {
+                                            msg.isSending -> Icons.Rounded.Schedule
+                                            msg.isRead -> Icons.Rounded.DoneAll
+                                            else -> Icons.Rounded.Done
+                                        }
+                                        Icon(
+                                            imageVector = statusIcon,
+                                            contentDescription = if (msg.isRead) "Read" else "Sent",
+                                            tint = if (msg.isRead) TelegramDarkReadTick else Color.White,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (msg.mediaType == MessageMediaType.DOCUMENT) {
                         val fileExt = msg.fileName.substringAfterLast('.', "")
                             .ifBlank { msg.mimeType.substringAfterLast('/', "") }
                             .uppercase()
@@ -2127,7 +2550,6 @@ private fun MessageBubbleRow(
                         val isLocalDownloaded = !msg.localPath.isNullOrBlank() && File(msg.localPath).exists()
                         val rightRoleBadge = msg.senderRoleBadge
                             ?: msg.authorSignature?.takeIf { it.isNotBlank() }
-                            ?: if (isChannel) "Admin" else null
                         FileMessageBubble(
                             fileName = msg.fileName.ifBlank { "Attachment" },
                             fileSize = Formatters.formatBytes(msg.fileSizeBytes),
@@ -2173,6 +2595,45 @@ private fun MessageBubbleRow(
                             onBoundsChanged = onBoundsChanged
                         )
                     } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = if (!isOutgoing) 6.dp else 0.dp,
+                                end = if (isOutgoing) 6.dp else 0.dp
+                            )
+                            .drawBehind {
+                                if (isLastInGroup) {
+                                    val tailColor = if (isOutgoing) outgoingTailColor else incomingTailColor
+                                    val tailW = 6.dp.toPx()
+                                    val tailH = 10.dp.toPx()
+                                    val path = Path().apply {
+                                        if (isOutgoing) {
+                                            moveTo(size.width - 2f, size.height - tailH)
+                                            quadraticTo(
+                                                size.width + tailW * 0.25f,
+                                                size.height - tailH * 0.2f,
+                                                size.width + tailW,
+                                                size.height
+                                            )
+                                            lineTo(size.width - 6f, size.height)
+                                            close()
+                                        } else {
+                                            moveTo(2f, size.height - tailH)
+                                            quadraticTo(
+                                                -tailW * 0.25f,
+                                                size.height - tailH * 0.2f,
+                                                -tailW,
+                                                size.height
+                                            )
+                                            lineTo(6f, size.height)
+                                            close()
+                                        }
+                                    }
+                                    drawPath(path = path, color = tailColor)
+                                }
+                            }
+                    ) {
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -2193,10 +2654,10 @@ private fun MessageBubbleRow(
                             .then(
                                 if (isSelected) {
                                     Modifier
-                                        .background(Color(0xFF4BA3F2).copy(alpha = 0.16f))
+                                        .background(TelegramPrimaryBlue.copy(alpha = 0.16f))
                                         .border(
                                             width = 1.5.dp,
-                                            color = Color(0xFF5BBF4E).copy(alpha = 0.85f),
+                                            color = TelegramPrimaryBlue.copy(alpha = 0.85f),
                                             shape = bubbleShape
                                         )
                                 } else Modifier
@@ -2213,7 +2674,30 @@ private fun MessageBubbleRow(
                         color = Color.Transparent,
                         shadowElevation = if (isDark) 0.dp else 1.dp
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                        val isEdgeMediaOnly = (msg.mediaType == MessageMediaType.PHOTO || msg.mediaType == MessageMediaType.VIDEO) &&
+                            msg.text.isBlank() &&
+                            msg.reactions.isEmpty() &&
+                            !hasLinkedComments &&
+                            !showSenderName &&
+                            msg.forwardedFromTitle.isNullOrBlank() &&
+                            msg.replyToMessageId <= 0L
+
+                        val isShortInlineText = msg.mediaType == MessageMediaType.TEXT &&
+                            !msg.text.contains('\n') &&
+                            msg.text.length <= 20 &&
+                            msg.reactions.isEmpty() &&
+                            !isChannel &&
+                            !hasLinkedComments &&
+                            !showSenderName &&
+                            msg.forwardedFromTitle.isNullOrBlank() &&
+                            msg.replyToMessageId <= 0L
+
+                        Column(
+                            modifier = Modifier.padding(
+                                horizontal = if (isEdgeMediaOnly) 2.dp else 11.dp,
+                                vertical = if (isEdgeMediaOnly) 2.dp else 7.dp
+                            )
+                        ) {
                             if (!msg.forwardedFromTitle.isNullOrBlank()) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -2222,14 +2706,14 @@ private fun MessageBubbleRow(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Forward,
                                         contentDescription = "Forwarded",
-                                        tint = if (isOutgoing) Color.White.copy(alpha = 0.85f) else VioletBubbleStart,
+                                        tint = if (isOutgoing && isDark) Color.White.copy(alpha = 0.85f) else TelegramPrimaryBlue,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Forwarded from ${msg.forwardedFromTitle}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (isOutgoing) Color.White.copy(alpha = 0.85f) else VioletBubbleStart,
+                                        color = if (isOutgoing && isDark) Color.White.copy(alpha = 0.85f) else TelegramPrimaryBlue,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -2238,7 +2722,6 @@ private fun MessageBubbleRow(
 
                             val rightRoleBadge = msg.senderRoleBadge
                                 ?: msg.authorSignature?.takeIf { it.isNotBlank() }
-                                ?: if (isChannel) "Admin" else null
 
                             if (showSenderName || (isChannel && rightRoleBadge != null)) {
                                 Row(
@@ -2261,12 +2744,12 @@ private fun MessageBubbleRow(
                                         Spacer(modifier = Modifier.width(6.dp))
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = if (isOutgoing) Color.White.copy(alpha = 0.16f) else VioletBubbleStart.copy(alpha = 0.2f)
+                                            color = if (isOutgoing && isDark) Color.White.copy(alpha = 0.16f) else TelegramPrimaryBlue.copy(alpha = 0.18f)
                                         ) {
                                             Text(
                                                 text = rightRoleBadge,
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isOutgoing) Color.White else VioletBubbleStart,
+                                                color = if (isOutgoing && isDark) Color.White else TelegramPrimaryBlue,
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
@@ -2320,28 +2803,24 @@ private fun MessageBubbleRow(
                                 MessageMediaType.PHOTO -> {
                                     val imageFile = msg.localPath?.takeIf { File(it).exists() }
                                         ?: msg.thumbnailPath?.takeIf { File(it).exists() }
-                                    val mediaHeight = if (isChannel) 220.dp else 190.dp
-                                    if (imageFile != null) {
-                                        AsyncImage(
-                                            model = File(imageFile),
-                                            contentDescription = "Photo",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(mediaHeight)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable(onClick = onOpenAttachment)
-                                        )
-                                    } else {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(140.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(if (isDark) Color(0xFF182230) else Color(0xFFE6EDF5))
-                                                .clickable(onClick = onOpenAttachment),
-                                            contentAlignment = Alignment.Center
-                                        ) {
+                                    val mediaHeight = if (isChannel) 220.dp else 196.dp
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(if (imageFile != null) mediaHeight else 140.dp)
+                                            .clip(RoundedCornerShape(if (isEdgeMediaOnly) 14.dp else 12.dp))
+                                            .background(if (isDark) Color(0xFF182230) else Color(0xFFE6EDF5))
+                                            .clickable(onClick = onOpenAttachment),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (imageFile != null) {
+                                            AsyncImage(
+                                                model = File(imageFile),
+                                                contentDescription = "Photo",
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        } else {
                                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Image,
@@ -2351,6 +2830,62 @@ private fun MessageBubbleRow(
                                                 )
                                                 Spacer(modifier = Modifier.height(4.dp))
                                                 Text("Tap to view photo", color = bubbleText, style = MaterialTheme.typography.labelMedium)
+                                            }
+                                        }
+                                        if (isEdgeMediaOnly) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color.Black.copy(alpha = 0.52f),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (isChannel && msg.viewCount > 0) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.RemoveRedEye,
+                                                            contentDescription = "Views",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text(
+                                                            text = formatCompactCount(msg.viewCount),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                    }
+                                                    if (msg.isEdited) {
+                                                        Text(
+                                                            text = "edited ",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                                            color = Color.White
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = formatMessageTime(msg.dateSec),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White
+                                                    )
+                                                    if (isOutgoing) {
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        val statusIcon = when {
+                                                            msg.isSending -> Icons.Rounded.Schedule
+                                                            msg.isRead -> Icons.Rounded.DoneAll
+                                                            else -> Icons.Rounded.Done
+                                                        }
+                                                        Icon(
+                                                            imageVector = statusIcon,
+                                                            contentDescription = if (msg.isRead) "Read" else "Sent",
+                                                            tint = if (msg.isFailed) MaterialTheme.colorScheme.error else Color.White,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
                                         }
                                     }
@@ -2368,8 +2903,8 @@ private fun MessageBubbleRow(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(if (isChannel) 210.dp else 180.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .height(if (isChannel) 210.dp else 188.dp)
+                                            .clip(RoundedCornerShape(if (isEdgeMediaOnly) 14.dp else 12.dp))
                                             .background(if (isDark) Color(0xFF182230) else Color(0xFFE6EDF5))
                                             .clickable(onClick = onOpenAttachment)
                                             .testTag("chat_video_thumb_${msg.id}"),
@@ -2410,6 +2945,96 @@ private fun MessageBubbleRow(
                                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
+                                        if (msg.fileSizeBytes > 0L) {
+                                            Text(
+                                                text = Formatters.formatBytes(msg.fileSizeBytes),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = Color.White,
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomStart)
+                                                    .padding(8.dp)
+                                                    .background(Color.Black.copy(alpha = 0.58f), RoundedCornerShape(6.dp))
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                        if (onDownloadMedia != null) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = Color.Black.copy(alpha = 0.62f),
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable(onClick = onDownloadMedia)
+                                                    .testTag("chat_video_download_${msg.id}")
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.Download,
+                                                        contentDescription = "Download video to Transfers",
+                                                        tint = Color.White,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        if (isEdgeMediaOnly) {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = Color.Black.copy(alpha = 0.52f),
+                                                modifier = Modifier
+                                                    .align(Alignment.BottomEnd)
+                                                    .padding(6.dp)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    if (isChannel && msg.viewCount > 0) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.RemoveRedEye,
+                                                            contentDescription = "Views",
+                                                            tint = Color.White,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text(
+                                                            text = formatCompactCount(msg.viewCount),
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = Color.White
+                                                        )
+                                                        Spacer(modifier = Modifier.width(6.dp))
+                                                    }
+                                                    if (msg.isEdited) {
+                                                        Text(
+                                                            text = "edited ",
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                                            color = Color.White
+                                                        )
+                                                    }
+                                                    Text(
+                                                        text = formatMessageTime(msg.dateSec),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = Color.White
+                                                    )
+                                                    if (isOutgoing) {
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        val statusIcon = when {
+                                                            msg.isSending -> Icons.Rounded.Schedule
+                                                            msg.isRead -> Icons.Rounded.DoneAll
+                                                            else -> Icons.Rounded.Done
+                                                        }
+                                                        Icon(
+                                                            imageVector = statusIcon,
+                                                            contentDescription = if (msg.isRead) "Read" else "Sent",
+                                                            tint = if (msg.isFailed) MaterialTheme.colorScheme.error else Color.White,
+                                                            modifier = Modifier.size(13.dp)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                     if (msg.text.isNotBlank()) {
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -2422,8 +3047,10 @@ private fun MessageBubbleRow(
                                 }
 
                                 MessageMediaType.VOICE -> {
+                                    val voiceAccent = if (isOutgoing && isDark) Color.White else TelegramPrimaryBlue
                                     Row(
                                         modifier = Modifier
+                                            .fillMaxWidth()
                                             .clip(RoundedCornerShape(12.dp))
                                             .clickable(onClick = onPlayVoiceNote)
                                             .padding(vertical = 3.dp),
@@ -2431,30 +3058,55 @@ private fun MessageBubbleRow(
                                     ) {
                                         Surface(
                                             shape = CircleShape,
-                                            color = if (isOutgoing) Color.White.copy(alpha = 0.22f) else kColors.telegramAccent.copy(alpha = 0.2f),
-                                            modifier = Modifier.size(38.dp)
+                                            color = voiceAccent.copy(alpha = if (isOutgoing && isDark) 0.22f else 0.16f),
+                                            modifier = Modifier.size(40.dp)
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
                                                 Icon(
                                                     imageVector = if (isPlayingVoice) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                     contentDescription = "Play voice note",
-                                                    tint = if (isOutgoing) Color.White else kColors.telegramAccent
+                                                    tint = voiceAccent
                                                 )
                                             }
                                         }
                                         Spacer(modifier = Modifier.width(10.dp))
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            VoiceWaveformBars(
+                                                seed = msg.id,
+                                                isPlaying = isPlayingVoice,
+                                                activeColor = voiceAccent,
+                                                inactiveColor = metaText.copy(alpha = 0.35f)
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
                                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Rounded.GraphicEq,
-                                                    contentDescription = null,
-                                                    tint = bubbleText,
-                                                    modifier = Modifier.size(20.dp)
+                                                Text(
+                                                    text = Formatters.formatDuration(msg.durationSec),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = metaText
                                                 )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text("Voice Message", style = MaterialTheme.typography.labelLarge, color = bubbleText)
+                                                if (isPlayingVoice) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Surface(
+                                                        shape = RoundedCornerShape(6.dp),
+                                                        color = voiceAccent.copy(alpha = 0.18f),
+                                                        modifier = Modifier
+                                                            .clip(RoundedCornerShape(6.dp))
+                                                            .clickable(onClick = onCycleVoiceSpeed)
+                                                    ) {
+                                                        val speedLabel = when (voicePlaybackSpeed) {
+                                                            1.5f -> "1.5x"
+                                                            2.0f -> "2x"
+                                                            else -> "1x"
+                                                        }
+                                                        Text(
+                                                            text = speedLabel,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                            color = voiceAccent,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
+                                                }
                                             }
-                                            Text("${msg.durationSec}s", style = MaterialTheme.typography.labelSmall, color = metaText)
                                         }
                                     }
                                 }
@@ -2525,11 +3177,12 @@ private fun MessageBubbleRow(
                                 }
 
                                 MessageMediaType.AUDIO -> {
+                                    val audioAccent = if (isOutgoing && isDark) Color.White else TelegramPrimaryBlue
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .clip(RoundedCornerShape(14.dp))
-                                            .background(if (isOutgoing || isDark) Color.Black.copy(alpha = 0.2f) else Color(0xFFF2F5F8))
+                                            .background(if (isOutgoing && isDark) Color.Black.copy(alpha = 0.2f) else if (isDark) Color.Black.copy(alpha = 0.2f) else Color(0xFFEDF3F9).copy(alpha = 0.7f))
                                             .clickable(onClick = onOpenAudioFullScreen)
                                             .padding(10.dp)
                                             .testTag("chat_audio_card_${msg.id}")
@@ -2543,30 +3196,30 @@ private fun MessageBubbleRow(
                                                 modifier = Modifier
                                                     .size(46.dp)
                                                     .clip(CircleShape)
-                                                    .background(VioletBubbleStart.copy(alpha = 0.22f))
+                                                    .background(audioAccent.copy(alpha = 0.18f))
                                                     .clickable(onClick = onToggleAudioInline),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (isThisAudioBuffering) {
                                                     CircularProgressIndicator(
                                                         modifier = Modifier.fillMaxSize(),
-                                                        color = VioletBubbleStart,
-                                                        trackColor = Color.White.copy(alpha = 0.14f),
+                                                        color = audioAccent,
+                                                        trackColor = audioAccent.copy(alpha = 0.18f),
                                                         strokeWidth = 2.5.dp
                                                     )
                                                 } else {
                                                     CircularProgressIndicator(
                                                         progress = { if (isThisAudioLoaded) audioProgressFraction else 0f },
                                                         modifier = Modifier.fillMaxSize(),
-                                                        color = VioletBubbleStart,
-                                                        trackColor = Color.White.copy(alpha = 0.14f),
+                                                        color = audioAccent,
+                                                        trackColor = audioAccent.copy(alpha = 0.18f),
                                                         strokeWidth = 2.5.dp
                                                     )
                                                 }
                                                 Icon(
                                                     imageVector = if (isThisAudioPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                                     contentDescription = if (isThisAudioPlaying) "Pause track" else "Play track",
-                                                    tint = if (isOutgoing) Color.White else VioletBubbleStart,
+                                                    tint = audioAccent,
                                                     modifier = Modifier.size(24.dp)
                                                 )
                                             }
@@ -2592,6 +3245,19 @@ private fun MessageBubbleRow(
                                                     color = metaText
                                                 )
                                             }
+                                            IconButton(
+                                                onClick = onAddAudioToPlaylist,
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .testTag("chat_audio_add_${msg.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isAddedToPlaylist) Icons.Rounded.CheckCircle else Icons.Rounded.Add,
+                                                    contentDescription = if (isAddedToPlaylist) "Added to playlist" else "Add to music playlist",
+                                                    tint = if (isAddedToPlaylist) readTickTint else audioAccent,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
                                         }
                                         Spacer(modifier = Modifier.height(8.dp))
                                         LinearProgressIndicator(
@@ -2600,15 +3266,15 @@ private fun MessageBubbleRow(
                                                 .fillMaxWidth()
                                                 .height(3.dp)
                                                 .clip(RoundedCornerShape(2.dp)),
-                                            color = VioletBubbleStart,
-                                            trackColor = Color.White.copy(alpha = 0.14f)
+                                            color = audioAccent,
+                                            trackColor = audioAccent.copy(alpha = 0.16f)
                                         )
                                         if (isBot) {
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Row(
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(8.dp))
-                                                    .background(VioletBubbleStart.copy(alpha = 0.18f))
+                                                    .background(audioAccent.copy(alpha = 0.16f))
                                                     .clickable(onClick = onFindMusic)
                                                     .padding(horizontal = 10.dp, vertical = 5.dp),
                                                 verticalAlignment = Alignment.CenterVertically
@@ -2616,14 +3282,14 @@ private fun MessageBubbleRow(
                                                 Icon(
                                                     imageVector = Icons.Rounded.MusicNote,
                                                     contentDescription = "Find Music",
-                                                    tint = if (isOutgoing) Color.White else VioletBubbleStart,
+                                                    tint = audioAccent,
                                                     modifier = Modifier.size(14.dp)
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
                                                 Text(
                                                     text = "Find Music",
                                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = if (isOutgoing) Color.White else VioletBubbleStart
+                                                    color = audioAccent
                                                 )
                                             }
                                         }
@@ -2664,7 +3330,7 @@ private fun MessageBubbleRow(
                                         msg.pollOptions.forEach { opt ->
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
-                                                color = if (opt.isChosen) VioletBubbleStart.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.08f),
+                                                color = if (opt.isChosen) TelegramPrimaryBlue.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .clip(RoundedCornerShape(10.dp))
@@ -2679,7 +3345,7 @@ private fun MessageBubbleRow(
                                                             Icon(
                                                                 imageVector = Icons.Rounded.CheckCircle,
                                                                 contentDescription = "Selected",
-                                                                tint = VioletBubbleStart,
+                                                                tint = TelegramPrimaryBlue,
                                                                 modifier = Modifier.size(16.dp)
                                                             )
                                                             Spacer(modifier = Modifier.width(6.dp))
@@ -2694,7 +3360,7 @@ private fun MessageBubbleRow(
                                                             Text(
                                                                 text = "${opt.votePercentage}%",
                                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                                color = VioletBubbleStart
+                                                                color = TelegramPrimaryBlue
                                                             )
                                                         }
                                                     }
@@ -2703,7 +3369,7 @@ private fun MessageBubbleRow(
                                                         LinearProgressIndicator(
                                                             progress = { (opt.votePercentage / 100f).coerceIn(0f, 1f) },
                                                             modifier = Modifier.fillMaxWidth().height(3.dp).clip(RoundedCornerShape(2.dp)),
-                                                            color = VioletBubbleStart,
+                                                            color = TelegramPrimaryBlue,
                                                             trackColor = Color.White.copy(alpha = 0.14f)
                                                         )
                                                     }
@@ -2714,31 +3380,70 @@ private fun MessageBubbleRow(
                                 }
 
                                 else -> {
-                                    Text(
-                                        text = formatMentionHighlightedText(msg.text, mentionColor),
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = bubbleText
-                                    )
+                                    if (isShortInlineText) {
+                                        Row(
+                                            verticalAlignment = Alignment.Bottom
+                                        ) {
+                                            Text(
+                                                text = formatMentionHighlightedText(msg.text, mentionColor),
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = bubbleText
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (msg.isEdited) {
+                                                    Text(
+                                                        text = "edited ",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                                        color = metaText
+                                                    )
+                                                }
+                                                Text(
+                                                    text = formatMessageTime(msg.dateSec),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = metaText
+                                                )
+                                                if (isOutgoing) {
+                                                    Spacer(modifier = Modifier.width(3.dp))
+                                                    val statusIcon = when {
+                                                        msg.isSending -> Icons.Rounded.Schedule
+                                                        msg.isRead -> Icons.Rounded.DoneAll
+                                                        else -> Icons.Rounded.Done
+                                                    }
+                                                    Icon(
+                                                        imageVector = statusIcon,
+                                                        contentDescription = if (msg.isRead) "Read" else "Sent",
+                                                        tint = when {
+                                                            msg.isFailed -> MaterialTheme.colorScheme.error
+                                                            msg.isRead -> readTickTint
+                                                            else -> metaText
+                                                        },
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    } else {
+                                        Text(
+                                            text = formatMentionHighlightedText(msg.text, mentionColor),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = bubbleText
+                                        )
+                                    }
                                 }
                             }
 
-                            // Emoji Reactions Row (Channel & Group posts)
-                            if (msg.reactions.isNotEmpty() || isChannel) {
+                            // Emoji Reactions Row (only when reactions exist)
+                            if (msg.reactions.isNotEmpty()) {
                                 Spacer(modifier = Modifier.height(5.dp))
-                                val quickEmojis = remember(msg.reactions) {
-                                    val base = mutableListOf("👍", "❤️", "🔥")
-                                    msg.reactions.forEach { if (it.emoji !in base) base.add(it.emoji) }
-                                    base.take(5)
-                                }
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    quickEmojis.forEach { em ->
-                                        val existing = msg.reactions.firstOrNull { it.emoji == em }
-                                        val count = existing?.count ?: 0
-                                        val chosen = existing?.isChosen == true
-                                        if (count > 0 || isChannel) {
+                                    msg.reactions.take(8).forEach { rx ->
+                                        val count = rx.count
+                                        val chosen = rx.isChosen
+                                        if (count > 0) {
                                             Surface(
                                                 shape = RoundedCornerShape(10.dp),
                                                 color = when {
@@ -2748,10 +3453,10 @@ private fun MessageBubbleRow(
                                                 },
                                                 modifier = Modifier
                                                     .clip(RoundedCornerShape(10.dp))
-                                                    .clickable { onToggleReaction(em) }
+                                                    .clickable { onToggleReaction(rx.emoji) }
                                             ) {
                                                 Text(
-                                                    text = if (count > 0) "$em $count" else em,
+                                                    text = "${rx.emoji} $count",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = if (chosen) kColors.telegramAccent else bubbleText,
                                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -2762,69 +3467,61 @@ private fun MessageBubbleRow(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(3.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.End,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (isChannel) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.Forward,
-                                        contentDescription = "Forward post",
-                                        tint = metaText,
-                                        modifier = Modifier
-                                            .size(15.dp)
-                                            .clickable(onClick = onQuickForward)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    if (msg.viewCount > 0) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.RemoveRedEye,
-                                            contentDescription = "Views",
-                                            tint = metaText,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
+                            if (!isEdgeMediaOnly && !isShortInlineText) {
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isChannel) {
+                                        if (msg.viewCount > 0) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.RemoveRedEye,
+                                                contentDescription = "Views",
+                                                tint = metaText,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(3.dp))
+                                            Text(
+                                                text = formatCompactCount(msg.viewCount),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = metaText
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                        }
+                                    }
+                                    if (msg.isEdited) {
                                         Text(
-                                            text = formatCompactCount(msg.viewCount),
-                                            style = MaterialTheme.typography.labelSmall,
+                                            text = "edited",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
                                             color = metaText
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                     }
-                                }
-                                if (msg.isEdited) {
                                     Text(
-                                        text = "edited",
-                                        style = MaterialTheme.typography.labelSmall.copy(fontStyle = FontStyle.Italic),
+                                        text = formatMessageTime(msg.dateSec),
+                                        style = MaterialTheme.typography.labelSmall,
                                         color = metaText
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                }
-                                Text(
-                                    text = formatMessageTime(msg.dateSec),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = metaText
-                                )
-                                if (isOutgoing) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    val statusIcon = when {
-                                        msg.isSending -> Icons.Rounded.Schedule
-                                        msg.isRead -> Icons.Rounded.DoneAll
-                                        else -> Icons.Rounded.Done
+                                    if (isOutgoing) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        val statusIcon = when {
+                                            msg.isSending -> Icons.Rounded.Schedule
+                                            msg.isRead -> Icons.Rounded.DoneAll
+                                            else -> Icons.Rounded.Done
+                                        }
+                                        Icon(
+                                            imageVector = statusIcon,
+                                            contentDescription = if (msg.isRead) "Read" else "Sent",
+                                            tint = when {
+                                                msg.isFailed -> MaterialTheme.colorScheme.error
+                                                msg.isRead -> readTickTint
+                                                else -> metaText
+                                            },
+                                            modifier = Modifier.size(14.dp)
+                                        )
                                     }
-                                    Icon(
-                                        imageVector = statusIcon,
-                                        contentDescription = if (msg.isRead) "Read" else "Sent",
-                                        tint = when {
-                                            msg.isFailed -> MaterialTheme.colorScheme.error
-                                            msg.isRead && isDark -> Color(0xFF6BB7F7)
-                                            msg.isRead -> Color.White
-                                            else -> metaText
-                                        },
-                                        modifier = Modifier.size(14.dp)
-                                    )
                                 }
                             }
 
@@ -2843,24 +3540,25 @@ private fun MessageBubbleRow(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.Chat,
                                         contentDescription = null,
-                                        tint = kColors.telegramAccent,
+                                        tint = TelegramPrimaryBlue,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = if (msg.replyCount > 0) "${msg.replyCount} Comments" else "Leave a Comment",
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = kColors.telegramAccent,
+                                        color = TelegramPrimaryBlue,
                                         modifier = Modifier.weight(1f)
                                     )
                                     Text(
                                         text = "›",
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = kColors.telegramAccent
+                                        color = TelegramPrimaryBlue
                                     )
                                 }
                             }
                         }
+                    }
                     }
                     }
 
@@ -2912,7 +3610,11 @@ private fun MessageBubbleRow(
                     }
                 }
 
-                if (msg.mediaType == MessageMediaType.DOCUMENT && !isOutgoing && !isSelectionMode) {
+                if ((isChannel || (msg.mediaType == MessageMediaType.DOCUMENT && !isOutgoing)) &&
+                    !isSelectionMode &&
+                    msg.mediaType != MessageMediaType.CALL &&
+                    msg.mediaType != MessageMediaType.SYSTEM
+                ) {
                     Surface(
                         shape = CircleShape,
                         color = if (isDark) Color(0xCC1E2632) else Color(0xCCFFFFFF),
@@ -2925,7 +3627,7 @@ private fun MessageBubbleRow(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Forward,
-                                contentDescription = "Forward file",
+                                contentDescription = "Forward",
                                 tint = if (isDark) Color.White.copy(alpha = 0.85f) else kColors.telegramAccent,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -2992,4 +3694,81 @@ private fun formatDateHeader(dateSec: Int): String {
 private fun formatMessageTime(dateSec: Int): String {
     if (dateSec <= 0) return ""
     return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(dateSec.toLong() * 1000L))
+}
+
+@Composable
+private fun ChatHeaderTypingDots(color: Color) {
+    val transition = rememberInfiniteTransition(label = "chat_header_typing")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Restart),
+        label = "typing_phase"
+    )
+    Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        for (i in 0..2) {
+            val dist = abs(pulse - i).coerceIn(0f, 1f)
+            val scale = 0.7f + 0.5f * (1f - dist)
+            Box(
+                modifier = Modifier
+                    .size(4.dp)
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .clip(CircleShape)
+                    .background(color.copy(alpha = 0.55f + 0.45f * (1f - dist)))
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceWaveformBars(
+    seed: Long,
+    isPlaying: Boolean,
+    activeColor: Color,
+    inactiveColor: Color
+) {
+    val barCount = 24
+    val heights = remember(seed) {
+        List(barCount) { idx ->
+            val v = abs((seed * 31L + idx * 17L) % 13L).toInt()
+            (5 + v).coerceIn(5, 18)
+        }
+    }
+    val anim = if (isPlaying) {
+        val transition = rememberInfiniteTransition(label = "voice_wave")
+        transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(tween(1100), RepeatMode.Restart),
+            label = "wave_progress"
+        ).value
+    } else {
+        0f
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(20.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        heights.forEachIndexed { idx, baseH ->
+            val isBarActive = isPlaying && idx.toFloat() / barCount <= anim
+            val jitter = if (isPlaying) {
+                val dist = abs(anim * barCount - idx)
+                if (dist < 2f) 1.35f else 1f
+            } else 1f
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height((baseH * jitter).coerceAtMost(20f).dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (isBarActive) activeColor else inactiveColor)
+            )
+        }
+    }
 }

@@ -2,6 +2,7 @@ package com.khcloudfile.kdrive.ui.settings
 
 import android.content.Intent
 import android.net.Uri
+import com.khcloudfile.kdrive.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -109,6 +110,9 @@ import com.khcloudfile.kdrive.core.UploadPhotoQuality
 import com.khcloudfile.kdrive.core.UploadVideoResolution
 import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
 import com.khcloudfile.kdrive.data.telegram.ChatFolderUi
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsScreen
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsUiState
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsViewModel
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
 import org.drinkless.tdlib.TdApi
 
@@ -118,6 +122,7 @@ enum class SettingsSubPage(
     val accentHex: Long
 ) {
     ACCOUNT("Account", "Phone, username, bio & Telegram backend", 0xFFE53935),
+    EXTENSIONS("Extensions", "CloudStream 3 (.cs3) plugins, repos & NSFW", 0xFF00BFA5),
     CHAT_SETTINGS("Chat Settings", "Theme, wallpaper, gradient bubbles & layout", 0xFF39A0FF),
     PRIVACY_SECURITY("Privacy & Security", "App lock, Last Seen, Secret Folder", 0xFF4CAF50),
     NOTIFICATIONS("Notifications", "App alerts & Telegram mute scopes", 0xFFFF9800),
@@ -133,6 +138,8 @@ fun SettingsSubPageScreen(
     page: SettingsSubPage,
     uiState: SettingsUiState,
     viewModel: SettingsViewModel,
+    extensionsState: ExtensionsUiState,
+    extensionsViewModel: ExtensionsViewModel,
     onPreviewFile: (CloudFileEntity) -> Unit,
     onOpenChatFolder: (Int) -> Unit,
     onOpenProfileDetail: () -> Unit,
@@ -201,45 +208,61 @@ fun SettingsSubPageScreen(
             .fillMaxSize()
             .background(screenBg)
     ) {
-        // Subpage Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 6.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("subpage_back_btn")
+        if (page == SettingsSubPage.EXTENSIONS) {
+            ExtensionsScreen(
+                uiState = extensionsState,
+                onInstallCs3Uri = extensionsViewModel::installCs3File,
+                onAddRepoUrl = extensionsViewModel::addRepositoryUrl,
+                onDownloadExtension = extensionsViewModel::downloadExtension,
+                onDownloadAllInRepo = extensionsViewModel::downloadAllInRepo,
+                onToggleProvider = extensionsViewModel::toggleProviderEnabled,
+                onUninstallProvider = extensionsViewModel::uninstallProvider,
+                onRemoveRepo = extensionsViewModel::removeRepository,
+                onToggleShowNsfw = extensionsViewModel::setShowNsfwContent,
+                onBack = onBack,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            // Subpage Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground
-                )
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("subpage_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+                Spacer(modifier = Modifier.width(6.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = page.title,
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
+                    Text(
+                        text = page.subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(6.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = page.title,
-                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = page.subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            when (page) {
-                SettingsSubPage.ACCOUNT -> {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                when (page) {
+                    SettingsSubPage.EXTENSIONS -> Unit
+                    SettingsSubPage.ACCOUNT -> {
                     item {
                         SubPageCard(cardBg = cardBg) {
                             SubPageActionRow(
@@ -280,7 +303,7 @@ fun SettingsSubPageScreen(
                             SubPageDivider()
                             SubPageActionRow(
                                 icon = Icons.Rounded.Info,
-                                title = "KDrive v1.3",
+                                title = "KDrive v${BuildConfig.VERSION_NAME}",
                                 subtitle = "Developer: TG : @KHCloudFile",
                                 trailingText = "Telegram",
                                 onClick = {
@@ -817,6 +840,7 @@ fun SettingsSubPageScreen(
                 }
             }
             item { Spacer(modifier = Modifier.height(24.dp)) }
+        }
         }
     }
 

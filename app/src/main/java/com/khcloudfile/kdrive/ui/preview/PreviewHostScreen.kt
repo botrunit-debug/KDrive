@@ -70,12 +70,27 @@ fun PreviewHostScreen(
     BackHandler { onClose() }
 
     val category = runCatching { FileCategory.valueOf(targetFile.category) }.getOrDefault(FileCategory.OTHER)
+    val lowerName = targetFile.name.lowercase()
+    val isVideoFile = category == FileCategory.VIDEO ||
+        targetFile.mimeType.startsWith("video/", ignoreCase = true) ||
+        lowerName.endsWith(".mp4") || lowerName.endsWith(".mkv") || lowerName.endsWith(".mov") ||
+        lowerName.endsWith(".webm") || lowerName.endsWith(".avi") || lowerName.endsWith(".m4v") ||
+        lowerName.endsWith(".3gp") || lowerName.endsWith(".flv") || lowerName.endsWith(".m2ts") ||
+        lowerName.endsWith(".mts") || lowerName.endsWith(".ts") || lowerName.endsWith(".vob") ||
+        lowerName.endsWith(".wmv") || lowerName.endsWith(".mpg") || lowerName.endsWith(".mpeg") ||
+        lowerName.endsWith(".m3u8")
+
+    val isAudioFile = category == FileCategory.AUDIO ||
+        targetFile.mimeType.startsWith("audio/", ignoreCase = true) ||
+        lowerName.endsWith(".mp3") || lowerName.endsWith(".m4a") || lowerName.endsWith(".aac") ||
+        lowerName.endsWith(".flac") || lowerName.endsWith(".ogg") || lowerName.endsWith(".opus") ||
+        lowerName.endsWith(".wav") || lowerName.endsWith(".wma")
 
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
-    // Videos launch immediately into immersive MX Player Pro UI + Local HTTP Range Proxy without touching Transfers DB!
-    if (category == FileCategory.VIDEO) {
+    // Videos launch immediately into immersive MX Player Pro UI + direct TDLib DataSource streaming
+    if (isVideoFile) {
         MxVideoPlayerScreen(
             cloudFile = targetFile,
             allFiles = allFiles,
@@ -139,15 +154,26 @@ fun PreviewHostScreen(
         )
         return
     }
-    if (category == FileCategory.AUDIO) {
+    if (isAudioFile) {
         LaunchedEffect(targetFile.id) {
-            val audioFiles = allFiles.filter { it.category == FileCategory.AUDIO.name }
-                .ifEmpty { listOf(targetFile) }
+            val audioFiles = allFiles.filter {
+                val n = it.name.lowercase()
+                it.category == FileCategory.AUDIO.name ||
+                    it.mimeType.startsWith("audio/", ignoreCase = true) ||
+                    n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".aac") ||
+                    n.endsWith(".flac") || n.endsWith(".ogg") || n.endsWith(".opus") ||
+                    n.endsWith(".wav") || n.endsWith(".wma")
+            }.let { list -> if (list.any { it.id == targetFile.id }) list else listOf(targetFile) }
             val tracks = audioFiles.map { cf ->
-                val localUri = cf.localPath
-                    ?.let(::File)
-                    ?.takeIf { it.exists() && it.length() > 0L }
-                    ?.let(android.net.Uri::fromFile)
+                val localUri = cf.localPath?.takeIf { it.isNotBlank() }?.let { path ->
+                    if (path.startsWith("content://", ignoreCase = true)) {
+                        android.net.Uri.parse(path)
+                    } else {
+                        File(path).takeIf { it.exists() && it.length() > 0L }?.let(android.net.Uri::fromFile)
+                    }
+                } ?: cf.remoteFileId.takeIf {
+                    it.startsWith("http://", ignoreCase = true) || it.startsWith("https://", ignoreCase = true)
+                }?.let(android.net.Uri::parse)
                 AudioTrackItem(
                     cloudFile = cf,
                     title = cf.name.substringBeforeLast("."),

@@ -8,6 +8,8 @@ class KDriveApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        container.messagesRepository
+        container.storageRepository
         container.tdLibManager.start()
     }
 }

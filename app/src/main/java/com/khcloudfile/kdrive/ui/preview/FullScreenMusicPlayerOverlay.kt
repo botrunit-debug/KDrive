@@ -1,6 +1,9 @@
 package com.khcloudfile.kdrive.ui.preview
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -35,10 +39,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lyrics
 import androidx.compose.material.icons.rounded.MusicNote
@@ -86,6 +94,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.khcloudfile.kdrive.core.Formatters
+import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
 import com.khcloudfile.kdrive.ui.theme.VioletBubbleEnd
 import com.khcloudfile.kdrive.ui.theme.VioletBubbleStart
@@ -95,6 +104,7 @@ import java.io.File
 @Composable
 fun FullScreenMusicPlayerOverlay(
     state: AudioPlaybackState,
+    availableCloudAudio: List<CloudFileEntity> = emptyList(),
     onTogglePlayPause: () -> Unit,
     onSeekTo: (Long) -> Unit,
     onSkipNext: () -> Unit,
@@ -107,6 +117,8 @@ fun FullScreenMusicPlayerOverlay(
     onStopAndClose: () -> Unit = onClose,
     onRemoveQueueTracks: (Set<Int>) -> Unit = {},
     onClearQueue: () -> Unit = onStopAndClose,
+    onAddCloudAudioTracks: (List<CloudFileEntity>) -> Unit = {},
+    onAddLocalAudioUris: (List<Uri>) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val kColors = LocalKDriveColors.current
@@ -115,9 +127,19 @@ fun FullScreenMusicPlayerOverlay(
     if (track == null || activeFile == null) return
 
     var showQueueSheet by remember { mutableStateOf(false) }
+    var showAddSongsSheet by remember { mutableStateOf(false) }
     var showLyricsPanel by remember { mutableStateOf(false) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubValue by remember { mutableFloatStateOf(0f) }
+
+    val deviceAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onAddLocalAudioUris(uris)
+            showAddSongsSheet = false
+        }
+    }
 
     var isQueueSelectionMode by remember { mutableStateOf(false) }
     var selectedQueueIndices by remember { mutableStateOf(emptySet<Int>()) }
@@ -257,6 +279,16 @@ fun FullScreenMusicPlayerOverlay(
                         color = Color.White.copy(alpha = 0.85f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = { showAddSongsSheet = true },
+                    modifier = Modifier.minimumInteractiveComponentSize().testTag("music_player_add_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = "Add songs to playlist",
+                        tint = Color.White
                     )
                 }
                 IconButton(
@@ -652,6 +684,16 @@ fun FullScreenMusicPlayerOverlay(
                             )
                         }
                     } else {
+                        IconButton(
+                            onClick = { showAddSongsSheet = true },
+                            modifier = Modifier.minimumInteractiveComponentSize().testTag("music_queue_add_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "Add songs to playlist",
+                                tint = kColors.telegramAccent
+                            )
+                        }
                         TextButton(
                             onClick = { isQueueSelectionMode = true },
                             modifier = Modifier.testTag("queue_multi_select_btn")
@@ -779,6 +821,145 @@ fun FullScreenMusicPlayerOverlay(
                                             contentDescription = "Remove from queue",
                                             tint = Color.White.copy(alpha = 0.7f),
                                             modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showAddSongsSheet) {
+        val queuedIds = remember(state.queue) { state.queue.map { it.cloudFile.id }.toSet() }
+        ModalBottomSheet(
+            onDismissRequest = { showAddSongsSheet = false },
+            containerColor = Color(0xFF131A24)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Add Music to Playlist",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    color = Color.White
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = VioletBubbleStart.copy(alpha = 0.22f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .border(1.dp, VioletBubbleStart.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                        .clickable { deviceAudioPicker.launch(arrayOf("audio/*")) }
+                        .testTag("add_local_audio_picker_btn")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = "Choose audio from device",
+                            tint = Color.White
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Choose from Phone Storage",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = Color.White
+                            )
+                            Text(
+                                text = "Pick any MP3, M4A, FLAC or audio files on your device",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = Color.White
+                        )
+                    }
+                }
+
+                Text(
+                    text = "KDrive Cloud Audio (${availableCloudAudio.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+
+                if (availableCloudAudio.isEmpty()) {
+                    Text(
+                        text = "No cloud audio files indexed yet. Pick songs from your phone above!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(bottom = 16.dp)
+                    )
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 320.dp),
+                        contentPadding = PaddingValues(bottom = 18.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(availableCloudAudio, key = { it.id }) { audioFile ->
+                            val alreadyInQueue = audioFile.id in queuedIds
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color(0xFF1E293B),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .clickable(enabled = !alreadyInQueue) {
+                                        onAddCloudAudioTracks(listOf(audioFile))
+                                    }
+                                    .testTag("add_cloud_audio_${audioFile.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AudioFile,
+                                        contentDescription = null,
+                                        tint = if (alreadyInQueue) kColors.onlineGreen else kColors.telegramAccent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = audioFile.name.substringBeforeLast('.'),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = Formatters.formatBytes(audioFile.sizeBytes),
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = Color.White.copy(alpha = 0.65f)
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = {
+                                            if (!alreadyInQueue) {
+                                                onAddCloudAudioTracks(listOf(audioFile))
+                                            }
+                                        },
+                                        enabled = !alreadyInQueue,
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = if (alreadyInQueue) Icons.Rounded.Check else Icons.Rounded.Add,
+                                            contentDescription = if (alreadyInQueue) "Added to playlist" else "Add to playlist",
+                                            tint = if (alreadyInQueue) kColors.onlineGreen else Color.White
                                         )
                                     }
                                 }

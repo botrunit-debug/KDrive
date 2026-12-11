@@ -12,9 +12,13 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CloudFileEntity::class,
         FolderEntity::class,
         TransferEntity::class,
-        ChatEntity::class
+        ChatEntity::class,
+        Cs3RepoEntity::class,
+        Cs3ExtensionEntity::class,
+        WatchlistEntity::class,
+        WatchHistoryEntity::class
     ],
-    version = 4,
+    version = 6,
     exportSchema = false
 )
 abstract class KDriveDatabase : RoomDatabase() {
@@ -22,6 +26,7 @@ abstract class KDriveDatabase : RoomDatabase() {
     abstract fun folderDao(): FolderDao
     abstract fun transferDao(): TransferDao
     abstract fun chatDao(): ChatDao
+    abstract fun cs3Dao(): Cs3Dao
 
     companion object {
         @Volatile
@@ -81,6 +86,93 @@ abstract class KDriveDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cs3_repos (
+                        repoUrl TEXT NOT NULL PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        manifestVersion INTEGER NOT NULL DEFAULT 1,
+                        addedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cs3_extensions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        internalName TEXT NOT NULL,
+                        name TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        repoUrl TEXT NOT NULL DEFAULT 'builtin://kdrive',
+                        baseUrl TEXT NOT NULL DEFAULT '',
+                        language TEXT NOT NULL DEFAULT 'en',
+                        version INTEGER NOT NULL DEFAULT 1,
+                        iconUrl TEXT NOT NULL DEFAULT '',
+                        categoriesCsv TEXT NOT NULL DEFAULT 'MOVIES',
+                        isNsfw INTEGER NOT NULL DEFAULT 0,
+                        isBuiltIn INTEGER NOT NULL DEFAULT 0,
+                        isEnabled INTEGER NOT NULL DEFAULT 1,
+                        manifestJson TEXT NOT NULL DEFAULT '',
+                        installedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cs3_extensions_repoUrl ON cs3_extensions(repoUrl)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_cs3_extensions_isEnabled ON cs3_extensions(isEnabled)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS watch_watchlist (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        providerId TEXT NOT NULL,
+                        providerName TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        posterUrl TEXT NOT NULL DEFAULT '',
+                        backdropUrl TEXT NOT NULL DEFAULT '',
+                        pageUrl TEXT NOT NULL DEFAULT '',
+                        directStreamUrl TEXT NOT NULL DEFAULT '',
+                        category TEXT NOT NULL DEFAULT 'MOVIES',
+                        year TEXT NOT NULL DEFAULT '',
+                        rating TEXT NOT NULL DEFAULT '',
+                        plot TEXT NOT NULL DEFAULT '',
+                        isNsfw INTEGER NOT NULL DEFAULT 0,
+                        addedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_watch_watchlist_addedAt ON watch_watchlist(addedAt)")
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS watch_history (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        providerId TEXT NOT NULL,
+                        providerName TEXT NOT NULL DEFAULT '',
+                        title TEXT NOT NULL,
+                        posterUrl TEXT NOT NULL DEFAULT '',
+                        pageUrl TEXT NOT NULL DEFAULT '',
+                        streamUrl TEXT NOT NULL DEFAULT '',
+                        category TEXT NOT NULL DEFAULT 'MOVIES',
+                        episodeTitle TEXT NOT NULL DEFAULT '',
+                        lastPositionMs INTEGER NOT NULL DEFAULT 0,
+                        durationMs INTEGER NOT NULL DEFAULT 0,
+                        isNsfw INTEGER NOT NULL DEFAULT 0,
+                        watchedAt INTEGER NOT NULL DEFAULT 0
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_watch_history_watchedAt ON watch_history(watchedAt)")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE cs3_extensions ADD COLUMN isDownloaded INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE cs3_extensions ADD COLUMN sizeBytes INTEGER NOT NULL DEFAULT 7066")
+            }
+        }
+
         fun getInstance(context: Context): KDriveDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
@@ -88,7 +180,7 @@ abstract class KDriveDatabase : RoomDatabase() {
                     KDriveDatabase::class.java,
                     "kdrive_index.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

@@ -3,8 +3,9 @@ package com.khcloudfile.kdrive.ui.auth
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.khcloudfile.kdrive.data.security.SecureSessionStore
+import com.khcloudfile.kdrive.data.telegram.AuthStepContext
 import com.khcloudfile.kdrive.data.telegram.TdAuthState
-import com.khcloudfile.kdrive.data.telegram.TdLibManager
+import com.khcloudfile.kdrive.data.telegram.TdlibAuthManager
 import com.khcloudfile.kdrive.data.telegram.TelegramStorageRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -14,30 +15,71 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+data class CountryDialOption(
+    val name: String,
+    val iso: String,
+    val dialCode: String,
+    val flag: String
+)
+
+val SUPPORTED_COUNTRIES = listOf(
+    CountryDialOption("Bangladesh", "BD", "+880", "🇧🇩"),
+    CountryDialOption("United States", "US", "+1", "🇺🇸"),
+    CountryDialOption("United Kingdom", "GB", "+44", "🇬🇧"),
+    CountryDialOption("India", "IN", "+91", "🇮🇳"),
+    CountryDialOption("Pakistan", "PK", "+92", "🇵🇰"),
+    CountryDialOption("United Arab Emirates", "AE", "+971", "🇦🇪"),
+    CountryDialOption("Saudi Arabia", "SA", "+966", "🇸🇦"),
+    CountryDialOption("Malaysia", "MY", "+60", "🇲🇾"),
+    CountryDialOption("Singapore", "SG", "+65", "🇸🇬"),
+    CountryDialOption("Indonesia", "ID", "+62", "🇮🇩"),
+    CountryDialOption("Canada", "CA", "+1", "🇨🇦"),
+    CountryDialOption("Australia", "AU", "+61", "🇦🇺"),
+    CountryDialOption("Germany", "DE", "+49", "🇩🇪"),
+    CountryDialOption("France", "FR", "+33", "🇫🇷"),
+    CountryDialOption("Italy", "IT", "+39", "🇮🇹"),
+    CountryDialOption("Turkey", "TR", "+90", "🇹🇷"),
+    CountryDialOption("Qatar", "QA", "+974", "🇶🇦"),
+    CountryDialOption("Kuwait", "KW", "+965", "🇰🇼"),
+    CountryDialOption("Oman", "OM", "+968", "🇴🇲"),
+    CountryDialOption("Japan", "JP", "+81", "🇯🇵"),
+    CountryDialOption("South Korea", "KR", "+82", "🇰🇷"),
+    CountryDialOption("Brazil", "BR", "+55", "🇧🇷"),
+    CountryDialOption("Russia", "RU", "+7", "🇷🇺")
+)
+
 data class AuthUiState(
     val phoneNumber: String = "",
     val countryCode: String = "+880",
+    val countryIso: String = "BD",
+    val countryFlag: String = "🇧🇩",
     val submittedPhoneNumber: String = "",
     val otpCode: String = "",
+    val emailAddress: String = "",
+    val emailCode: String = "",
     val password: String = "",
     val isSubmitting: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null,
+    val snackbarMessage: String? = null,
     val isAppLocked: Boolean = false,
     val appLockPinError: String? = null
 )
 
 class AuthViewModel(
-    private val tdLibManager: TdLibManager,
+    private val tdlibAuthManager: TdlibAuthManager,
     private val sessionStore: SecureSessionStore,
     private val storageRepository: TelegramStorageRepository
 ) : ViewModel() {
 
-    val tdAuthState: StateFlow<TdAuthState> = tdLibManager.authState
+    val tdAuthState: StateFlow<TdAuthState> = tdlibAuthManager.authState
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), TdAuthState.Initializing)
 
-    val pendingAddAuthState: StateFlow<TdAuthState?> = tdLibManager.pendingAddAuthState
+    val pendingAddAuthState: StateFlow<TdAuthState?> = tdlibAuthManager.pendingAddAuthState
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val hasSavedSession: StateFlow<Boolean> = tdlibAuthManager.hasValidSession
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), sessionStore.hasValidSession.value)
 
     val biometricEnabled: StateFlow<Boolean> = sessionStore.biometricEnabled
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -46,7 +88,9 @@ class AuthViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     private val _uiState = MutableStateFlow(
-        AuthUiState(isAppLocked = sessionStore.appLockEnabled.value)
+        AuthUiState(
+            isAppLocked = sessionStore.appLockEnabled.value
+        )
     )
     val uiState: StateFlow<AuthUiState> = _uiState.asStateFlow()
 
@@ -54,9 +98,9 @@ class AuthViewModel(
     val pendingUiState: StateFlow<AuthUiState> = _pendingUiState.asStateFlow()
 
     init {
-        tdLibManager.start()
+        tdlibAuthManager.start()
         viewModelScope.launch {
-            tdLibManager.authState.collect { auth ->
+            tdlibAuthManager.authState.collect { auth ->
                 if (auth is TdAuthState.Ready) {
                     storageRepository.syncFromTelegram()
                 }
@@ -64,7 +108,7 @@ class AuthViewModel(
         }
         viewModelScope.launch {
             var wasAdding = false
-            tdLibManager.pendingAddAuthState.collect { pending ->
+            tdlibAuthManager.pendingAddAuthState.collect { pending ->
                 if (pending != null && !wasAdding) {
                     _pendingUiState.value = AuthUiState()
                     wasAdding = true
@@ -75,7 +119,7 @@ class AuthViewModel(
             }
         }
         viewModelScope.launch {
-            combine(sessionStore.appLockEnabled, tdLibManager.authState) { lockEnabled, auth ->
+            combine(sessionStore.appLockEnabled, tdlibAuthManager.authState) { lockEnabled, auth ->
                 lockEnabled to auth
             }.collect { (lockEnabled, auth) ->
                 if (!lockEnabled || auth !is TdAuthState.Ready) {
@@ -85,17 +129,68 @@ class AuthViewModel(
         }
     }
 
+    fun consumeSnackbar() {
+        _uiState.value = _uiState.value.copy(snackbarMessage = null)
+    }
+
+    fun consumePendingSnackbar() {
+        _pendingUiState.value = _pendingUiState.value.copy(snackbarMessage = null)
+    }
+
+    fun selectCountry(option: CountryDialOption) {
+        _uiState.value = _uiState.value.copy(
+            countryCode = option.dialCode,
+            countryIso = option.iso,
+            countryFlag = option.flag,
+            errorMessage = null
+        )
+    }
+
     fun updateCountryCode(code: String) {
-        val cleaned = if (code.startsWith("+")) code else "+$code"
-        _uiState.value = _uiState.value.copy(countryCode = cleaned.take(6), errorMessage = null)
+        val digits = code.filter { it.isDigit() }.take(5)
+        val cleaned = if (digits.isEmpty()) "+" else "+$digits"
+        val matched = SUPPORTED_COUNTRIES.firstOrNull { it.dialCode == cleaned }
+        _uiState.value = _uiState.value.copy(
+            countryCode = cleaned,
+            countryIso = matched?.iso ?: "GL",
+            countryFlag = matched?.flag ?: "🌐",
+            errorMessage = null
+        )
     }
 
     fun updatePhoneNumber(phone: String) {
-        _uiState.value = _uiState.value.copy(phoneNumber = phone.filter { it.isDigit() || it == '+' }, errorMessage = null)
+        val normalized = buildString {
+            phone.forEach { ch ->
+                when {
+                    ch == '+' && isEmpty() -> append('+')
+                    ch.isDigit() -> {
+                        val v = Character.getNumericValue(ch)
+                        if (v in 0..9) append(('0'.code + v).toChar())
+                    }
+                }
+            }
+        }.take(16)
+        _uiState.value = _uiState.value.copy(
+            phoneNumber = normalized,
+            errorMessage = null
+        )
     }
 
     fun updateOtpCode(code: String) {
-        _uiState.value = _uiState.value.copy(otpCode = code.filter { it.isDigit() }.take(8), errorMessage = null)
+        val waitState = tdlibAuthManager.authState.value as? TdAuthState.WaitCode
+        val cleaned = normalizeOtpInput(code, waitState?.isAlphanumeric == true, waitState?.expectedLength ?: 6)
+        _uiState.value = _uiState.value.copy(
+            otpCode = cleaned,
+            errorMessage = null
+        )
+    }
+
+    fun updateEmailAddress(email: String) {
+        _uiState.value = _uiState.value.copy(emailAddress = email, errorMessage = null)
+    }
+
+    fun updateEmailCode(code: String) {
+        _uiState.value = _uiState.value.copy(emailCode = code.trim().take(12), errorMessage = null)
     }
 
     fun updatePassword(password: String) {
@@ -103,24 +198,31 @@ class AuthViewModel(
     }
 
     fun submitPhoneNumber() {
+        if (_uiState.value.isSubmitting) return
         val raw = _uiState.value.phoneNumber.trim()
-        if (raw.length < 6) {
-            _uiState.value = _uiState.value.copy(errorMessage = "Enter a valid phone number.")
+        val dial = _uiState.value.countryCode.trim()
+        val digitsCount = raw.count { it.isDigit() }
+        if (digitsCount < 6 || (!raw.startsWith("+") && dial.count { it.isDigit() } == 0)) {
+            val msg = "Invalid phone number format. Check your country code and number."
+            _uiState.value = _uiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
-        val fullPhone = if (raw.startsWith("+")) raw else "${_uiState.value.countryCode.trim()}$raw"
+        val fullPhone = if (raw.startsWith("+")) raw else "$dial$raw"
+        _uiState.value = _uiState.value.copy(
+            submittedPhoneNumber = fullPhone,
+            isSubmitting = true,
+            errorMessage = null,
+            infoMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(
-                submittedPhoneNumber = fullPhone,
-                isSubmitting = true,
-                errorMessage = null,
-                infoMessage = null
-            )
-            tdLibManager.sendPhoneNumber(fullPhone)
+            tdlibAuthManager.sendPhoneNumber(fullPhone)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.PHONE)
                     _uiState.value = _uiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Could not send verification code."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -137,28 +239,39 @@ class AuthViewModel(
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(
                 otpCode = "",
+                emailAddress = "",
+                emailCode = "",
                 password = "",
                 isSubmitting = false,
                 errorMessage = null,
-                infoMessage = null
+                infoMessage = null,
+                snackbarMessage = null
             )
-            tdLibManager.editPhoneNumber()
+            tdlibAuthManager.editPhoneNumber()
         }
     }
 
     fun submitOtpCode() {
+        if (_uiState.value.isSubmitting) return
         val code = _uiState.value.otpCode.trim()
-        if (code.length < 4) {
-            _uiState.value = _uiState.value.copy(errorMessage = "Enter the verification code sent by Telegram.")
+        if (code.isBlank()) {
+            val msg = "Please enter the verification code."
+            _uiState.value = _uiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
+        _uiState.value = _uiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.checkAuthCode(code)
+            tdlibAuthManager.checkAuthCode(code)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.OTP)
                     _uiState.value = _uiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Invalid verification code."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -168,31 +281,103 @@ class AuthViewModel(
     }
 
     fun resendCode() {
+        if (_uiState.value.isSubmitting) return
+        _uiState.value = _uiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.resendAuthCode()
+            tdlibAuthManager.resendAuthCode()
                 .onFailure { err ->
-                    _uiState.value = _uiState.value.copy(isSubmitting = false, errorMessage = err.message)
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.RESEND)
+                    _uiState.value = _uiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
                 }
                 .onSuccess {
-                    _uiState.value = _uiState.value.copy(isSubmitting = false, infoMessage = "Code resent via Telegram / SMS.")
+                    _uiState.value = _uiState.value.copy(
+                        isSubmitting = false,
+                        otpCode = "",
+                        infoMessage = "New code requested via Telegram / SMS."
+                    )
+                }
+        }
+    }
+
+    fun submitEmailAddress() {
+        if (_uiState.value.isSubmitting) return
+        val email = _uiState.value.emailAddress.trim()
+        if (email.isBlank() || !email.contains("@")) {
+            val msg = "Enter a valid email address."
+            _uiState.value = _uiState.value.copy(errorMessage = msg, snackbarMessage = msg)
+            return
+        }
+        _uiState.value = _uiState.value.copy(isSubmitting = true, errorMessage = null, snackbarMessage = null)
+        viewModelScope.launch {
+            tdlibAuthManager.setAuthEmailAddress(email)
+                .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.EMAIL)
+                    _uiState.value = _uiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
+                }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(isSubmitting = false, emailCode = "")
+                }
+        }
+    }
+
+    fun submitEmailCode() {
+        if (_uiState.value.isSubmitting) return
+        val code = _uiState.value.emailCode.trim()
+        if (code.isBlank()) {
+            val msg = "Enter the email verification code."
+            _uiState.value = _uiState.value.copy(errorMessage = msg, snackbarMessage = msg)
+            return
+        }
+        _uiState.value = _uiState.value.copy(isSubmitting = true, errorMessage = null, snackbarMessage = null)
+        viewModelScope.launch {
+            tdlibAuthManager.checkEmailCode(code)
+                .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.EMAIL)
+                    _uiState.value = _uiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
+                }
+                .onSuccess {
+                    _uiState.value = _uiState.value.copy(isSubmitting = false, emailCode = "")
                 }
         }
     }
 
     fun submitPassword() {
+        if (_uiState.value.isSubmitting) return
         val pwd = _uiState.value.password
         if (pwd.isEmpty()) {
-            _uiState.value = _uiState.value.copy(errorMessage = "Enter your 2FA cloud password.")
+            val msg = "Enter your 2FA cloud password."
+            _uiState.value = _uiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
+        _uiState.value = _uiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _uiState.value = _uiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.checkPassword(pwd)
+            tdlibAuthManager.checkPassword(pwd)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.PASSWORD)
                     _uiState.value = _uiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Incorrect 2FA password."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -203,17 +388,60 @@ class AuthViewModel(
 
     // ---- Safe Single-Account Replacement Flow (+ Add Account) ----
 
+    fun selectPendingCountry(option: CountryDialOption) {
+        _pendingUiState.value = _pendingUiState.value.copy(
+            countryCode = option.dialCode,
+            countryIso = option.iso,
+            countryFlag = option.flag,
+            errorMessage = null
+        )
+    }
+
     fun updatePendingCountryCode(code: String) {
-        val cleaned = if (code.startsWith("+")) code else "+$code"
-        _pendingUiState.value = _pendingUiState.value.copy(countryCode = cleaned.take(6), errorMessage = null)
+        val digits = code.filter { it.isDigit() }.take(5)
+        val cleaned = if (digits.isEmpty()) "+" else "+$digits"
+        val matched = SUPPORTED_COUNTRIES.firstOrNull { it.dialCode == cleaned }
+        _pendingUiState.value = _pendingUiState.value.copy(
+            countryCode = cleaned,
+            countryIso = matched?.iso ?: "GL",
+            countryFlag = matched?.flag ?: "🌐",
+            errorMessage = null
+        )
     }
 
     fun updatePendingPhoneNumber(phone: String) {
-        _pendingUiState.value = _pendingUiState.value.copy(phoneNumber = phone.filter { it.isDigit() || it == '+' }, errorMessage = null)
+        val normalized = buildString {
+            phone.forEach { ch ->
+                when {
+                    ch == '+' && isEmpty() -> append('+')
+                    ch.isDigit() -> {
+                        val v = Character.getNumericValue(ch)
+                        if (v in 0..9) append(('0'.code + v).toChar())
+                    }
+                }
+            }
+        }.take(16)
+        _pendingUiState.value = _pendingUiState.value.copy(
+            phoneNumber = normalized,
+            errorMessage = null
+        )
     }
 
     fun updatePendingOtpCode(code: String) {
-        _pendingUiState.value = _pendingUiState.value.copy(otpCode = code.filter { it.isDigit() }.take(8), errorMessage = null)
+        val waitState = tdlibAuthManager.pendingAddAuthState.value as? TdAuthState.WaitCode
+        val cleaned = normalizeOtpInput(code, waitState?.isAlphanumeric == true, waitState?.expectedLength ?: 6)
+        _pendingUiState.value = _pendingUiState.value.copy(
+            otpCode = cleaned,
+            errorMessage = null
+        )
+    }
+
+    fun updatePendingEmailAddress(email: String) {
+        _pendingUiState.value = _pendingUiState.value.copy(emailAddress = email, errorMessage = null)
+    }
+
+    fun updatePendingEmailCode(code: String) {
+        _pendingUiState.value = _pendingUiState.value.copy(emailCode = code.trim().take(12), errorMessage = null)
     }
 
     fun updatePendingPassword(password: String) {
@@ -221,24 +449,30 @@ class AuthViewModel(
     }
 
     fun submitPendingPhoneNumber() {
+        if (_pendingUiState.value.isSubmitting) return
         val raw = _pendingUiState.value.phoneNumber.trim()
-        if (raw.length < 6) {
-            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = "Enter a valid phone number.")
+        val dial = _pendingUiState.value.countryCode.trim()
+        if (raw.count { it.isDigit() } < 6) {
+            val msg = "Invalid phone number format."
+            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
-        val fullPhone = if (raw.startsWith("+")) raw else "${_pendingUiState.value.countryCode.trim()}$raw"
+        val fullPhone = if (raw.startsWith("+")) raw else "$dial$raw"
+        _pendingUiState.value = _pendingUiState.value.copy(
+            submittedPhoneNumber = fullPhone,
+            isSubmitting = true,
+            errorMessage = null,
+            infoMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _pendingUiState.value = _pendingUiState.value.copy(
-                submittedPhoneNumber = fullPhone,
-                isSubmitting = true,
-                errorMessage = null,
-                infoMessage = null
-            )
-            tdLibManager.pendingSendPhoneNumber(fullPhone)
+            tdlibAuthManager.pendingSendPhoneNumber(fullPhone)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.PHONE)
                     _pendingUiState.value = _pendingUiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Could not send verification code."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -255,28 +489,39 @@ class AuthViewModel(
         viewModelScope.launch {
             _pendingUiState.value = _pendingUiState.value.copy(
                 otpCode = "",
+                emailAddress = "",
+                emailCode = "",
                 password = "",
                 isSubmitting = false,
                 errorMessage = null,
-                infoMessage = null
+                infoMessage = null,
+                snackbarMessage = null
             )
-            tdLibManager.pendingEditPhoneNumber()
+            tdlibAuthManager.pendingEditPhoneNumber()
         }
     }
 
     fun submitPendingOtpCode() {
+        if (_pendingUiState.value.isSubmitting) return
         val code = _pendingUiState.value.otpCode.trim()
-        if (code.length < 4) {
-            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = "Enter the verification code sent by Telegram.")
+        if (code.isBlank()) {
+            val msg = "Please enter the verification code."
+            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
+        _pendingUiState.value = _pendingUiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.pendingCheckAuthCode(code)
+            tdlibAuthManager.pendingCheckAuthCode(code)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.OTP)
                     _pendingUiState.value = _pendingUiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Invalid verification code."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -286,31 +531,103 @@ class AuthViewModel(
     }
 
     fun resendPendingCode() {
+        if (_pendingUiState.value.isSubmitting) return
+        _pendingUiState.value = _pendingUiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.pendingResendAuthCode()
+            tdlibAuthManager.pendingResendAuthCode()
                 .onFailure { err ->
-                    _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = false, errorMessage = err.message)
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.RESEND)
+                    _pendingUiState.value = _pendingUiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
                 }
                 .onSuccess {
-                    _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = false, infoMessage = "Code resent.")
+                    _pendingUiState.value = _pendingUiState.value.copy(
+                        isSubmitting = false,
+                        otpCode = "",
+                        infoMessage = "New code requested."
+                    )
+                }
+        }
+    }
+
+    fun submitPendingEmailAddress() {
+        if (_pendingUiState.value.isSubmitting) return
+        val email = _pendingUiState.value.emailAddress.trim()
+        if (email.isBlank() || !email.contains("@")) {
+            val msg = "Enter a valid email address."
+            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = msg, snackbarMessage = msg)
+            return
+        }
+        _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = true, errorMessage = null, snackbarMessage = null)
+        viewModelScope.launch {
+            tdlibAuthManager.pendingSetAuthEmailAddress(email)
+                .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.EMAIL)
+                    _pendingUiState.value = _pendingUiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
+                }
+                .onSuccess {
+                    _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = false, emailCode = "")
+                }
+        }
+    }
+
+    fun submitPendingEmailCode() {
+        if (_pendingUiState.value.isSubmitting) return
+        val code = _pendingUiState.value.emailCode.trim()
+        if (code.isBlank()) {
+            val msg = "Enter the email verification code."
+            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = msg, snackbarMessage = msg)
+            return
+        }
+        _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = true, errorMessage = null, snackbarMessage = null)
+        viewModelScope.launch {
+            tdlibAuthManager.pendingCheckEmailCode(code)
+                .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.EMAIL)
+                    _pendingUiState.value = _pendingUiState.value.copy(
+                        isSubmitting = false,
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
+                    )
+                }
+                .onSuccess {
+                    _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = false, emailCode = "")
                 }
         }
     }
 
     fun submitPendingPassword() {
+        if (_pendingUiState.value.isSubmitting) return
         val pwd = _pendingUiState.value.password
         if (pwd.isEmpty()) {
-            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = "Enter your 2FA cloud password.")
+            val msg = "Enter your 2FA cloud password."
+            _pendingUiState.value = _pendingUiState.value.copy(errorMessage = msg, snackbarMessage = msg)
             return
         }
+        _pendingUiState.value = _pendingUiState.value.copy(
+            isSubmitting = true,
+            errorMessage = null,
+            snackbarMessage = null
+        )
         viewModelScope.launch {
-            _pendingUiState.value = _pendingUiState.value.copy(isSubmitting = true, errorMessage = null)
-            tdLibManager.pendingCheckPassword(pwd)
+            tdlibAuthManager.pendingCheckPassword(pwd)
                 .onFailure { err ->
+                    val mapped = tdlibAuthManager.mapError(err, AuthStepContext.PASSWORD)
                     _pendingUiState.value = _pendingUiState.value.copy(
                         isSubmitting = false,
-                        errorMessage = err.message ?: "Incorrect 2FA password."
+                        errorMessage = mapped.userMessage,
+                        snackbarMessage = mapped.userMessage
                     )
                 }
                 .onSuccess {
@@ -319,8 +636,23 @@ class AuthViewModel(
         }
     }
 
+    private fun normalizeOtpInput(input: String, alphanumeric: Boolean, expectedLength: Int): String {
+        val maxLen = expectedLength.coerceAtLeast(8)
+        if (alphanumeric) {
+            return input.filter { it.isLetterOrDigit() || it == ' ' || it == '-' }.take(maxLen)
+        }
+        return buildString {
+            input.forEach { ch ->
+                if (ch.isDigit()) {
+                    val v = Character.getNumericValue(ch)
+                    if (v in 0..9) append(('0'.code + v).toChar())
+                }
+            }
+        }.take(maxLen)
+    }
+
     fun cancelAddAccount() {
-        tdLibManager.cancelPendingAddAccountLogin()
+        tdlibAuthManager.cancelPendingAddAccountLogin()
     }
 
     fun lockIfEnabled() {
@@ -354,10 +686,10 @@ class AuthViewModel(
     }
 
     fun retryInitialization() {
-        if (tdLibManager.authState.value is TdAuthState.Error) {
+        if (tdlibAuthManager.authState.value is TdAuthState.Error) {
             editPhoneNumber()
         } else {
-            tdLibManager.start()
+            tdlibAuthManager.start()
         }
     }
 }

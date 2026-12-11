@@ -57,7 +57,7 @@ class TdLibLocalProxyServer(
         for (port in candidatePorts) {
             try {
                 val server = ProxyNanoServer("127.0.0.1", port)
-                server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, false)
+                server.start(60_000, false)
                 httpd = server
                 listeningPort = server.listeningPort
                 return listeningPort
@@ -371,7 +371,6 @@ private class TdLibDynamicChunkInputStream(
 
     private fun requestPriorityWindow(cursorOffset: Long, force: Boolean) {
         if (closed || fileId <= 0 || cursorOffset >= totalFileSize) return
-        if (myGeneration != activeGeneration.get()) return
         val now = System.currentTimeMillis()
         val (activeStart, activeEnd) = getActiveWindow()
         val insideActiveWindow = cursorOffset in activeStart until activeEnd
@@ -380,13 +379,17 @@ private class TdLibDynamicChunkInputStream(
         }
         lastRequestAtMs = now
         val alignedStart = (cursorOffset / CHUNK_SIZE_BYTES) * CHUNK_SIZE_BYTES
-        val windowLimit = min(IMMEDIATE_WINDOW_BYTES, totalFileSize - alignedStart).coerceAtLeast(1L)
-        val windowEnd = alignedStart + windowLimit
+        val windowLimit = if (totalFileSize <= 8_388_608L && alignedStart == 0L) {
+            0L
+        } else {
+            min(IMMEDIATE_WINDOW_BYTES, totalFileSize - alignedStart).coerceAtLeast(1L)
+        }
+        val windowEnd = if (windowLimit <= 0L) totalFileSize else alignedStart + windowLimit
         lastRequestedWindowEnd = windowEnd
         updateActiveWindow(alignedStart, windowEnd, now)
 
         runBlocking {
-            if (!closed && myGeneration == activeGeneration.get()) {
+            if (!closed) {
                 runCatching {
                     tdLibManager.send(TdApi.DownloadFile(fileId, PRIORITY_URGENT, alignedStart, windowLimit, false))
                 }
@@ -422,12 +425,11 @@ private class TdLibDynamicChunkInputStream(
                 }
                 val now = System.currentTimeMillis()
                 val (activeStart, activeEnd) = getActiveWindow()
-                val isCurrentStream = myGeneration == activeGeneration.get()
                 val isOutsideWindow = offset < activeStart || offset >= activeEnd
-                val stalledNoProgress = (now - lastReRequestAt > 4_500L)
-                if (isCurrentStream && ((!file.local.isDownloadingActive && !file.local.isDownloadingCompleted) ||
-                        isOutsideWindow ||
-                        stalledNoProgress)
+                val stalledNoProgress = (now - lastReRequestAt > 3_500L)
+                if ((!file.local.isDownloadingActive && !file.local.isDownloadingCompleted) ||
+                    isOutsideWindow ||
+                    stalledNoProgress
                 ) {
                     lastReRequestAt = now
                     requestPriorityWindow(offset, force = true)

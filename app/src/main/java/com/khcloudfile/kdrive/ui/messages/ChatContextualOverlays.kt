@@ -592,7 +592,7 @@ fun ReactionEmojiPickerSheet(
                     Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (searchQuery.isEmpty()) {
                             Text(
-                                text = "Search emoji (e.g. heart, fire, laugh)...",
+                                text = "Search",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color(0xFF8E95A2)
                             )

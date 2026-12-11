@@ -1,6 +1,7 @@
 package com.khcloudfile.kdrive.ui.settings
 
 import android.net.Uri
+import com.khcloudfile.kdrive.BuildConfig
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -398,7 +399,7 @@ fun PrivacyPolicyTermsDialog(onDismiss: () -> Unit) {
         title = { Text("Privacy Policy & Terms") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("KDrive v1.1 · Developed by TG : @KHCloudFile", style = MaterialTheme.typography.titleSmall)
+                Text("KDrive v${BuildConfig.VERSION_NAME} · Developed by TG : @KHCloudFile", style = MaterialTheme.typography.titleSmall)
                 Text(
                     "• Your files are stored directly in your private Telegram account via official MTProto (TDLib). KDrive operates zero intermediate cloud servers.",
                     style = MaterialTheme.typography.bodySmall

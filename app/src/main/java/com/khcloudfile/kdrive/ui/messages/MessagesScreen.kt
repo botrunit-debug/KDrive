@@ -2,9 +2,15 @@ package com.khcloudfile.kdrive.ui.messages
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -45,6 +51,8 @@ import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.Done
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.LightMode
@@ -80,6 +88,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +105,15 @@ import com.khcloudfile.kdrive.data.telegram.SearchFilterTab
 import com.khcloudfile.kdrive.data.telegram.SearchMessageHit
 import com.khcloudfile.kdrive.ui.components.ShimmerBox
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
+import com.khcloudfile.kdrive.ui.theme.TelegramBlueBadge
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkBackground
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkDivider
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkElevated
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramDarkSurface
+import com.khcloudfile.kdrive.ui.theme.TelegramLightDivider
+import com.khcloudfile.kdrive.ui.theme.TelegramLightReadTick
+import com.khcloudfile.kdrive.ui.theme.TelegramPrimaryBlue
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -123,6 +141,9 @@ fun MessagesScreen(
     modifier: Modifier = Modifier
 ) {
     val kColors = LocalKDriveColors.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val tgHeaderColor = if (isDark) TelegramDarkSurface else Color.White
+    val tgListBg = if (isDark) TelegramDarkBackground else Color.White
     var showOverflowMenu by remember { mutableStateOf(false) }
 
     if (uiState.isSearchOpen) {
@@ -137,307 +158,290 @@ fun MessagesScreen(
         return
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(tgListBg)
     ) {
-        // 1. Top Bar Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "Messages",
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground,
-                modifier = Modifier.weight(1f)
-            )
-            if (uiState.ghostMode || uiState.anonymousStoryView) {
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = kColors.telegramAccent.copy(alpha = 0.16f),
-                    modifier = Modifier.padding(end = 6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.ghostMode) Icons.Rounded.Security else Icons.Rounded.VisibilityOff,
-                            contentDescription = "Privacy mode active",
-                            tint = kColors.telegramAccent,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = if (uiState.ghostMode) "Ghost" else "Anon",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                            color = kColors.telegramAccent
-                        )
-                    }
-                }
-            }
-            if (uiState.totalUnread > 0) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = kColors.onlineGreen.copy(alpha = 0.16f)
+        Column(modifier = Modifier.fillMaxSize()) {
+            // 1. Original Telegram Top Bar
+            Surface(
+                color = tgHeaderColor,
+                tonalElevation = 0.dp
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${uiState.totalUnread}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = kColors.onlineGreen,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        text = "Telegram",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                        color = if (isDark) Color.White else Color(0xFF1C242B),
+                        modifier = Modifier.weight(1f)
                     )
-                }
-            }
-            Box {
-                IconButton(
-                    onClick = { showOverflowMenu = true },
-                    modifier = Modifier.testTag("messages_top_menu_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Telegram Options",
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                }
-                DropdownMenu(
-                    expanded = showOverflowMenu,
-                    onDismissRequest = { showOverflowMenu = false }
-                ) {
-                    val isDark = uiState.themeMode == ThemeMode.DARK
-                    DropdownMenuItem(
-                        text = { Text(if (isDark) "Day Mode" else "Night Mode") },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (isDark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onToggleDayNight()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Saved Messages") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Bookmark, contentDescription = null)
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onOpenSavedMessages()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("View Stories Anonymously") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.VisibilityOff, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (uiState.anonymousStoryView) {
-                                Icon(Icons.Rounded.Check, contentDescription = "Enabled", tint = kColors.telegramAccent)
+                    if (uiState.ghostMode || uiState.anonymousStoryView) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = TelegramPrimaryBlue.copy(alpha = 0.16f),
+                            modifier = Modifier.padding(end = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (uiState.ghostMode) Icons.Rounded.Security else Icons.Rounded.VisibilityOff,
+                                    contentDescription = "Privacy mode active",
+                                    tint = TelegramPrimaryBlue,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (uiState.ghostMode) "Ghost" else "Anon",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = TelegramPrimaryBlue
+                                )
                             }
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onToggleAnonymousStoryView()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Ghost Mode") },
-                        leadingIcon = {
-                            Icon(Icons.Rounded.Security, contentDescription = null)
-                        },
-                        trailingIcon = {
-                            if (uiState.ghostMode) {
-                                Icon(Icons.Rounded.Check, contentDescription = "Enabled", tint = kColors.telegramAccent)
-                            }
-                        },
-                        onClick = {
-                            showOverflowMenu = false
-                            onToggleGhostMode()
-                        }
-                    )
-                }
-            }
-        }
-
-        // 2. Search Box right below Top Bar ("Search Chats")
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .height(46.dp)
-                .clip(RoundedCornerShape(23.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), RoundedCornerShape(23.dp))
-                .clickable(onClick = onOpenSearch)
-                .testTag("messages_search_button"),
-            shape = RoundedCornerShape(23.dp),
-            color = MaterialTheme.colorScheme.surface
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search Chats",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "Search Chats",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        // 3. Telegram Stories Strip above Sub-tabs (ONLY shown when stories exist!)
-        androidx.compose.animation.AnimatedVisibility(visible = uiState.stories.isNotEmpty()) {
-            LazyRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                items(uiState.stories, key = { it.posterChatId }) { storyGroup ->
-                    StoryAvatarItem(
-                        storyGroup = storyGroup,
-                        onClick = { onOpenStory(storyGroup) }
-                    )
-                }
-            }
-        }
-
-        // 4. Animated Sub-tabs with Unread Counts: All | Channels | Groups | Bots | Private
-        val unreadCounts = remember(
-            uiState.allChats,
-            uiState.channels,
-            uiState.groups,
-            uiState.bots,
-            uiState.privateChats
-        ) {
-            mapOf(
-                MessageSubTab.ALL to uiState.allChats.count { it.unreadCount > 0 },
-                MessageSubTab.CHANNELS to uiState.channels.count { it.unreadCount > 0 },
-                MessageSubTab.GROUPS to uiState.groups.count { it.unreadCount > 0 },
-                MessageSubTab.BOTS to uiState.bots.count { it.unreadCount > 0 },
-                MessageSubTab.PRIVATE to uiState.privateChats.count { it.unreadCount > 0 }
-            )
-        }
-
-        AnimatedMessagesSubTabs(
-            selectedTab = uiState.selectedSubTab,
-            selectedFolderId = uiState.selectedFolderId,
-            customFolders = uiState.chatFolders,
-            unreadCounts = unreadCounts,
-            onSelectTab = onSelectSubTab,
-            onSelectFolder = onSelectCustomFolder,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // 5. Auto-updating Cross-fading / Sliding Sub-tab Content
-        val contentKey: Any = uiState.selectedFolderId ?: uiState.selectedSubTab
-        AnimatedContent(
-            targetState = contentKey,
-            transitionSpec = {
-                fadeIn() togetherWith fadeOut()
-            },
-            label = "messages_subtab_content",
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-        ) { activeKey ->
-            val tab = (activeKey as? MessageSubTab) ?: MessageSubTab.ALL
-            val chats = if (activeKey is Int) {
-                uiState.selectedFolderChats
-            } else {
-                when (tab) {
-                    MessageSubTab.ALL -> uiState.allChats
-                    MessageSubTab.CHANNELS -> uiState.channels
-                    MessageSubTab.GROUPS -> uiState.groups
-                    MessageSubTab.BOTS -> uiState.bots
-                    MessageSubTab.PRIVATE -> uiState.privateChats
-                }
-            }
-
-            when {
-                uiState.isLoadingChats && chats.isEmpty() -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        repeat(6) {
-                            ShimmerBox(modifier = Modifier.fillMaxWidth().height(72.dp), cornerRadius = 18.dp)
                         }
                     }
-                }
-                chats.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(24.dp),
-                        contentAlignment = Alignment.Center
+                    if (uiState.totalUnread > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = TelegramPrimaryBlue.copy(alpha = 0.18f),
+                            modifier = Modifier.padding(end = 2.dp)
+                        ) {
+                            Text(
+                                text = "${uiState.totalUnread}",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = TelegramPrimaryBlue,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = onOpenSearch,
+                        modifier = Modifier.testTag("messages_search_button")
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = "Search Chats",
+                            tint = if (isDark) Color.White else Color(0xFF3E4A56)
+                        )
+                    }
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("messages_top_menu_btn")
+                        ) {
                             Icon(
-                                imageVector = when (tab) {
-                                    MessageSubTab.ALL -> Icons.Rounded.Forum
-                                    MessageSubTab.CHANNELS -> Icons.Rounded.Campaign
-                                    MessageSubTab.GROUPS -> Icons.Rounded.Group
-                                    MessageSubTab.BOTS -> Icons.Rounded.SmartToy
-                                    MessageSubTab.PRIVATE -> Icons.Rounded.Forum
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Telegram Options",
+                                tint = if (isDark) Color.White else Color(0xFF3E4A56)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            val isDarkPref = uiState.themeMode == ThemeMode.DARK
+                            DropdownMenuItem(
+                                text = { Text(if (isDarkPref) "Day Mode" else "Night Mode") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (isDarkPref) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                        contentDescription = null
+                                    )
                                 },
-                                contentDescription = null,
-                                tint = kColors.telegramAccent,
-                                modifier = Modifier.size(46.dp)
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleDayNight()
+                                }
                             )
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = "No ${tab.label} chats yet",
-                                style = MaterialTheme.typography.titleMedium
+                            DropdownMenuItem(
+                                text = { Text("Saved Messages") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Bookmark, contentDescription = null)
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenSavedMessages()
+                                }
                             )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Chats update automatically as new messages arrive on Telegram.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
+                            DropdownMenuItem(
+                                text = { Text("View Stories Anonymously") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.VisibilityOff, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (uiState.anonymousStoryView) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Enabled", tint = TelegramPrimaryBlue)
+                                    }
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleAnonymousStoryView()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Ghost Mode") },
+                                leadingIcon = {
+                                    Icon(Icons.Rounded.Security, contentDescription = null)
+                                },
+                                trailingIcon = {
+                                    if (uiState.ghostMode) {
+                                        Icon(Icons.Rounded.Check, contentDescription = "Enabled", tint = TelegramPrimaryBlue)
+                                    }
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleGhostMode()
+                                }
                             )
                         }
                     }
                 }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        items(chats, key = { it.chatId }) { chat ->
-                            ChatListItem(
-                                chat = chat,
-                                activeActionLabel = uiState.typingStates[chat.chatId],
-                                onClick = { onOpenChat(chat.chatId) },
-                                onTogglePin = { onTogglePinChat(chat.chatId, chat.isPinned) },
-                                onToggleMute = { onToggleMuteChat(chat.chatId) }
-                            )
+            }
+
+            // 2. Telegram Stories Strip (ONLY shown when active stories exist)
+            androidx.compose.animation.AnimatedVisibility(visible = uiState.stories.isNotEmpty()) {
+                LazyRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(tgHeaderColor)
+                        .padding(top = 2.dp, bottom = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    items(uiState.stories, key = { it.posterChatId }) { storyGroup ->
+                        StoryAvatarItem(
+                            storyGroup = storyGroup,
+                            onClick = { onOpenStory(storyGroup) }
+                        )
+                    }
+                }
+            }
+
+            // 3. Original Telegram Folder Tabs with Unread Counts
+            val unreadCounts = remember(
+                uiState.allChats,
+                uiState.channels,
+                uiState.groups,
+                uiState.bots,
+                uiState.privateChats
+            ) {
+                mapOf(
+                    MessageSubTab.ALL to uiState.allChats.count { it.unreadCount > 0 },
+                    MessageSubTab.CHANNELS to uiState.channels.count { it.unreadCount > 0 },
+                    MessageSubTab.GROUPS to uiState.groups.count { it.unreadCount > 0 },
+                    MessageSubTab.BOTS to uiState.bots.count { it.unreadCount > 0 },
+                    MessageSubTab.PRIVATE to uiState.privateChats.count { it.unreadCount > 0 }
+                )
+            }
+
+            AnimatedMessagesSubTabs(
+                selectedTab = uiState.selectedSubTab,
+                selectedFolderId = uiState.selectedFolderId,
+                customFolders = uiState.chatFolders,
+                unreadCounts = unreadCounts,
+                containerColor = tgHeaderColor,
+                isDark = isDark,
+                onSelectTab = onSelectSubTab,
+                onSelectFolder = onSelectCustomFolder,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            // 4. Sliding / Cross-fading Folder Content
+            val contentKey: Any = uiState.selectedFolderId ?: uiState.selectedSubTab
+            AnimatedContent(
+                targetState = contentKey,
+                transitionSpec = {
+                    (fadeIn(tween(180)) + slideInHorizontally(tween(200)) { it / 12 }) togetherWith
+                        (fadeOut(tween(150)) + slideOutHorizontally(tween(180)) { -it / 12 })
+                },
+                label = "messages_subtab_content",
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+            ) { activeKey ->
+                val tab = (activeKey as? MessageSubTab) ?: MessageSubTab.ALL
+                val chats = if (activeKey is Int) {
+                    uiState.selectedFolderChats
+                } else {
+                    when (tab) {
+                        MessageSubTab.ALL -> uiState.allChats
+                        MessageSubTab.CHANNELS -> uiState.channels
+                        MessageSubTab.GROUPS -> uiState.groups
+                        MessageSubTab.BOTS -> uiState.bots
+                        MessageSubTab.PRIVATE -> uiState.privateChats
+                    }
+                }
+
+                when {
+                    uiState.isLoadingChats && chats.isEmpty() -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            repeat(7) {
+                                ShimmerBox(modifier = Modifier.fillMaxWidth().height(64.dp), cornerRadius = 12.dp)
+                            }
                         }
-                        item { Spacer(modifier = Modifier.height(14.dp)) }
+                    }
+                    chats.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(24.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(
+                                    imageVector = when (tab) {
+                                        MessageSubTab.ALL -> Icons.Rounded.Forum
+                                        MessageSubTab.CHANNELS -> Icons.Rounded.Campaign
+                                        MessageSubTab.GROUPS -> Icons.Rounded.Group
+                                        MessageSubTab.BOTS -> Icons.Rounded.SmartToy
+                                        MessageSubTab.PRIVATE -> Icons.Rounded.Forum
+                                    },
+                                    contentDescription = null,
+                                    tint = TelegramPrimaryBlue,
+                                    modifier = Modifier.size(46.dp)
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = "No ${tab.label} chats yet",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Chats sync automatically as messages arrive on Telegram.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
+                    }
+                    else -> {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            items(chats, key = { it.chatId }) { chat ->
+                                ChatListItem(
+                                    chat = chat,
+                                    activeActionLabel = uiState.typingStates[chat.chatId],
+                                    onClick = { onOpenChat(chat.chatId) },
+                                    onTogglePin = { onTogglePinChat(chat.chatId, chat.isPinned) },
+                                    onToggleMute = { onToggleMuteChat(chat.chatId) },
+                                    modifier = Modifier.animateItem()
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -631,11 +635,12 @@ private fun AnimatedMessagesSubTabs(
     selectedFolderId: Int?,
     customFolders: List<com.khcloudfile.kdrive.data.telegram.ChatFolderUi>,
     unreadCounts: Map<MessageSubTab, Int>,
+    containerColor: Color,
+    isDark: Boolean,
     onSelectTab: (MessageSubTab) -> Unit,
     onSelectFolder: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val kColors = LocalKDriveColors.current
     val baseTabs = MessageSubTab.entries
     val selectedIndex = if (selectedFolderId != null) {
         val folderIdx = customFolders.indexOfFirst { it.id == selectedFolderId }
@@ -647,9 +652,14 @@ private fun AnimatedMessagesSubTabs(
     ScrollableTabRow(
         selectedTabIndex = selectedIndex,
         modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = containerColor,
         edgePadding = 12.dp,
-        divider = { HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)) },
+        divider = {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = if (isDark) TelegramDarkDivider else TelegramLightDivider
+            )
+        },
         indicator = { tabPositions ->
             if (selectedIndex in tabPositions.indices) {
                 Box(
@@ -658,7 +668,7 @@ private fun AnimatedMessagesSubTabs(
                         .height(3.dp)
                         .padding(horizontal = 10.dp)
                         .clip(RoundedCornerShape(topStart = 3.dp, topEnd = 3.dp))
-                        .background(kColors.telegramAccent)
+                        .background(TelegramPrimaryBlue)
                 )
             }
         }
@@ -680,14 +690,14 @@ private fun AnimatedMessagesSubTabs(
                         style = MaterialTheme.typography.labelLarge.copy(
                             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                         ),
-                        color = if (selected) kColors.telegramAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (selected) TelegramPrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1
                     )
                     if (badgeCount > 0) {
                         Spacer(modifier = Modifier.width(5.dp))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = if (selected) kColors.telegramAccent else MaterialTheme.colorScheme.surfaceVariant
+                            color = if (selected) TelegramPrimaryBlue else MaterialTheme.colorScheme.surfaceVariant
                         ) {
                             Text(
                                 text = badgeCount.toString(),
@@ -712,7 +722,7 @@ private fun AnimatedMessagesSubTabs(
                     style = MaterialTheme.typography.labelLarge.copy(
                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                     ),
-                    color = if (selected) kColors.telegramAccent else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (selected) TelegramPrimaryBlue else MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                 )
@@ -731,16 +741,23 @@ fun ChatListItem(
     onToggleMute: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val kColors = LocalKDriveColors.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val category = runCatching { ChatCategory.valueOf(chat.category) }.getOrDefault(ChatCategory.PRIVATE)
     var showContextMenu by remember { mutableStateOf(false) }
 
-    Box(modifier = modifier) {
-        Surface(
+    val rowBackground = when {
+        chat.isPinned && isDark -> TelegramDarkElevated.copy(alpha = 0.42f)
+        chat.isPinned -> Color(0xFFF4F7FA)
+        isDark -> TelegramDarkBackground
+        else -> Color.White
+    }
+    val dividerColor = if (isDark) TelegramDarkDivider else TelegramLightDivider
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                .background(rowBackground)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = {
@@ -749,12 +766,12 @@ fun ChatListItem(
                         }
                     }
                 )
-                .testTag("chat_item_${chat.chatId}"),
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surface
+                .testTag("chat_item_${chat.chatId}")
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ChatAvatar(
@@ -762,7 +779,7 @@ fun ChatListItem(
                     avatarPath = chat.avatarPath,
                     chatId = chat.chatId,
                     showOnlineDot = category == ChatCategory.PRIVATE && chat.isOnline,
-                    sizeDp = 50
+                    sizeDp = 54
                 )
 
                 Spacer(modifier = Modifier.width(12.dp))
@@ -773,7 +790,7 @@ fun ChatListItem(
                             Icon(
                                 imageVector = Icons.Rounded.Campaign,
                                 contentDescription = "Channel",
-                                tint = kColors.telegramAccent,
+                                tint = if (isDark) Color(0xFF9EB5CB) else Color(0xFF5D7183),
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
@@ -781,15 +798,15 @@ fun ChatListItem(
                             Icon(
                                 imageVector = Icons.Rounded.SmartToy,
                                 contentDescription = "Bot",
-                                tint = kColors.chipVideos,
+                                tint = TelegramPrimaryBlue,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                         }
                         Text(
                             text = chat.title,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = if (isDark) Color.White else Color(0xFF1C242B),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
@@ -799,49 +816,61 @@ fun ChatListItem(
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.VolumeOff,
                                 contentDescription = "Muted",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                                modifier = Modifier.size(14.dp)
-                            )
-                        }
-                        if (chat.isPinned) {
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.PushPin,
-                                contentDescription = "Pinned",
-                                tint = kColors.telegramAccent.copy(alpha = 0.85f),
-                                modifier = Modifier.size(13.dp)
+                                tint = if (isDark) Color(0xFF6B7B8B) else Color(0xFF97A4B0),
+                                modifier = Modifier.size(15.dp)
                             )
                         }
                         Spacer(modifier = Modifier.weight(1f))
+                        if (chat.lastMessageOutgoing && chat.lastMessageId > 0L) {
+                            val isOutboxRead = chat.lastReadOutboxMessageId >= chat.lastMessageId && chat.lastReadOutboxMessageId > 0L
+                            Icon(
+                                imageVector = if (isOutboxRead) Icons.Rounded.DoneAll else Icons.Rounded.Done,
+                                contentDescription = if (isOutboxRead) "Read" else "Sent",
+                                tint = if (isDark) TelegramDarkReadTick else TelegramLightReadTick,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
                         if (chat.lastMessageDateSec > 0) {
-                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = formatChatTimestamp(chat.lastMessageDateSec),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (chat.unreadCount > 0 && !chat.isMuted) kColors.onlineGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (chat.unreadCount > 0 && !chat.isMuted) {
+                                    TelegramPrimaryBlue
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(3.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        val subtitle = activeActionLabel ?: chat.lastMessagePreview.ifBlank { chat.statusText.ifBlank { "No messages yet" } }
-                        Text(
-                            text = subtitle,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (activeActionLabel != null) kColors.onlineGreen else MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (activeActionLabel != null) {
+                            TypingDotsRow(
+                                label = activeActionLabel,
+                                color = TelegramPrimaryBlue,
+                                modifier = Modifier.weight(1f)
+                            )
+                        } else {
+                            val subtitle = chat.lastMessagePreview.ifBlank { chat.statusText.ifBlank { "No messages yet" } }
+                            Text(
+                                text = subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isDark) Color(0xFF7D8E9E) else Color(0xFF687684),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         if (chat.unreadMentionCount > 0) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Box(
                                 modifier = Modifier
                                     .size(21.dp)
                                     .clip(CircleShape)
-                                    .background(kColors.telegramAccent),
+                                    .background(TelegramPrimaryBlue),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -856,20 +885,40 @@ fun ChatListItem(
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (chat.isMuted) MaterialTheme.colorScheme.surfaceVariant else kColors.onlineGreen)
+                                    .background(
+                                        if (chat.isMuted) {
+                                            if (isDark) Color(0xFF3E4D5C) else Color(0xFFBDC6CF)
+                                        } else {
+                                            TelegramBlueBadge
+                                        }
+                                    )
                                     .padding(horizontal = 7.dp, vertical = 2.dp),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = if (chat.unreadCount > 9999) "${chat.unreadCount / 1000}k" else chat.unreadCount.toString(),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = if (chat.isMuted) MaterialTheme.colorScheme.onSurfaceVariant else Color.White
+                                    color = Color.White
                                 )
                             }
+                        } else if (chat.isPinned) {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.PushPin,
+                                contentDescription = "Pinned",
+                                tint = if (isDark) Color(0xFF6B7B8B) else Color(0xFF97A4B0),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
             }
+
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = dividerColor,
+                modifier = Modifier.padding(start = 80.dp)
+            )
         }
 
         DropdownMenu(
@@ -895,6 +944,45 @@ fun ChatListItem(
                 )
             }
         }
+    }
+}
+
+@Composable
+private fun TypingDotsRow(
+    label: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "typing_dots")
+    val dotPhase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 3f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "typing_phase"
+    )
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+            for (i in 0..2) {
+                val active = (dotPhase >= i && dotPhase < i + 1.2f)
+                Box(
+                    modifier = Modifier
+                        .size(if (active) 5.dp else 3.5.dp)
+                        .clip(CircleShape)
+                        .background(color.copy(alpha = if (active) 1f else 0.45f))
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = color,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1004,7 +1092,7 @@ private fun GlobalTelegramSearchOverlay(
             OutlinedTextField(
                 value = uiState.searchQuery,
                 onValueChange = onQueryChange,
-                placeholder = { Text("Search Chats, Messages, Media, Links...") },
+                placeholder = { Text("Search") },
                 singleLine = true,
                 shape = RoundedCornerShape(16.dp),
                 trailingIcon = {

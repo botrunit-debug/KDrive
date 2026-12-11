@@ -2,6 +2,8 @@ package com.khcloudfile.kdrive.ui.transfers
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.khcloudfile.kdrive.core.FileCategory
+import com.khcloudfile.kdrive.core.Formatters
 import com.khcloudfile.kdrive.data.device.DeviceStorageHelper
 import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
 import com.khcloudfile.kdrive.data.local.db.TransferEntity
@@ -135,11 +137,58 @@ class TransfersViewModel(
 
     fun openTransferFile(transfer: TransferEntity, onOpenCloudPreview: (CloudFileEntity) -> Unit) {
         viewModelScope.launch {
-            val cloudFile = transfer.cloudFileId?.let { storageRepository.getFileById(it) }
-            if (cloudFile != null) {
-                onOpenCloudPreview(cloudFile)
-            } else if (transfer.localPath.isNotBlank() && File(transfer.localPath).exists()) {
-                deviceStorageHelper.openWithExternalApp(File(transfer.localPath), transfer.mimeType)
+            val localFile = transfer.localPath.takeIf { it.isNotBlank() }?.let(::File)
+                ?.takeIf { it.exists() && it.length() > 0L }
+            val exportedContentUri = transfer.exportedUri?.takeIf { uri ->
+                uri.startsWith("content://", ignoreCase = true) && deviceStorageHelper.canOpenContentUri(uri)
+            }
+            val resolvedLocalPath = localFile?.absolutePath ?: exportedContentUri
+
+            val existingCloudFile = transfer.cloudFileId?.let { storageRepository.getFileById(it) }
+            if (existingCloudFile != null) {
+                val updated = existingCloudFile.copy(
+                    localPath = resolvedLocalPath ?: existingCloudFile.localPath,
+                    mimeType = existingCloudFile.mimeType.ifBlank { transfer.mimeType }
+                )
+                onOpenCloudPreview(updated)
+                return@launch
+            }
+
+            val resolvedMime = transfer.mimeType.ifBlank { Formatters.guessMimeType(transfer.fileName) }
+            val category = Formatters.categorizeFile(transfer.fileName, resolvedMime)
+            val isInAppMedia = category == FileCategory.VIDEO ||
+                category == FileCategory.AUDIO ||
+                category == FileCategory.IMAGE ||
+                category == FileCategory.PDF
+
+            val hasRemoteStream = transfer.telegramFileId > 0 ||
+                transfer.sourceUri.startsWith("http://", ignoreCase = true) ||
+                transfer.sourceUri.startsWith("https://", ignoreCase = true)
+
+            if (resolvedLocalPath != null || (isInAppMedia && hasRemoteStream)) {
+                if (isInAppMedia || resolvedLocalPath == null) {
+                    onOpenCloudPreview(
+                        CloudFileEntity(
+                            id = transfer.cloudFileId ?: "transfer_${transfer.id}",
+                            telegramChatId = transfer.telegramChatId,
+                            telegramMessageId = 0L,
+                            telegramFileId = transfer.telegramFileId,
+                            remoteFileId = transfer.sourceUri,
+                            folderId = transfer.folderId,
+                            name = transfer.fileName,
+                            mimeType = resolvedMime,
+                            category = category.name,
+                            sizeBytes = localFile?.length()?.takeIf { it > 0L } ?: transfer.totalBytes,
+                            createdAt = transfer.createdAt,
+                            updatedAt = transfer.updatedAt,
+                            localPath = resolvedLocalPath
+                        )
+                    )
+                } else if (localFile != null) {
+                    deviceStorageHelper.openWithExternalApp(localFile, resolvedMime)
+                } else {
+                    snackbarMessage.value = "Saved in Downloads/KDrive"
+                }
             } else {
                 snackbarMessage.value = "File is no longer available locally"
             }

@@ -35,6 +35,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.DriveFileMove
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
@@ -135,6 +136,7 @@ fun FilesScreen(
     onDeleteFiles: (List<CloudFileEntity>) -> Unit,
     onShareFiles: (List<CloudFileEntity>) -> Unit,
     onPreviewFile: (CloudFileEntity) -> Unit,
+    onAddToMusicQueue: (CloudFileEntity) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val kColors = LocalKDriveColors.current
@@ -355,7 +357,7 @@ fun FilesScreen(
                 OutlinedTextField(
                     value = uiState.searchQuery,
                     onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Search name, type, extension...") },
+                    placeholder = { Text("Search") },
                     leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                     trailingIcon = {
                         if (uiState.searchQuery.isNotEmpty()) {
@@ -646,6 +648,10 @@ fun FilesScreen(
             onCopy = {
                 actionTargetFile = null
                 copyTargetFile = file
+            },
+            onAddToMusicQueue = {
+                actionTargetFile = null
+                onAddToMusicQueue(file)
             },
             onDelete = {
                 actionTargetFile = null
@@ -1123,8 +1129,11 @@ private fun FileActionBottomSheet(
     onRename: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit,
+    onAddToMusicQueue: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val isAudioFile = file.category == FileCategory.AUDIO.name ||
+        file.mimeType.startsWith("audio/", ignoreCase = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface
@@ -1148,6 +1157,9 @@ private fun FileActionBottomSheet(
             Spacer(modifier = Modifier.height(14.dp))
 
             SheetActionItem(Icons.Rounded.PhotoLibrary, "Open / Preview", onPreview)
+            if (isAudioFile) {
+                SheetActionItem(Icons.AutoMirrored.Rounded.QueueMusic, "Add to Music Playlist", onAddToMusicQueue)
+            }
             SheetActionItem(Icons.Rounded.Download, "Download to Device", onDownload)
             SheetActionItem(Icons.Rounded.Share, "Share", onShare)
             SheetActionItem(

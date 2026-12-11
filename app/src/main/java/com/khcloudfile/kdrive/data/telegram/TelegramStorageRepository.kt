@@ -612,11 +612,49 @@ class TelegramStorageRepository(
         }
     }
 
+    private suspend fun resolveFreshTdFile(cloudFile: CloudFileEntity): TdApi.File? {
+        var resolved = if (cloudFile.telegramFileId > 0) {
+            runCatching { tdLibManager.send(TdApi.GetFile(cloudFile.telegramFileId)) }.getOrNull()
+        } else {
+            null
+        }
+        val needsRemote = resolved == null ||
+            (!resolved.local.isDownloadingCompleted && !resolved.local.canBeDownloaded)
+        if (needsRemote && cloudFile.remoteFileId.isNotBlank()) {
+            runCatching { tdLibManager.send(TdApi.GetRemoteFile(cloudFile.remoteFileId, null)) }
+                .getOrNull()
+                ?.let { resolved = it }
+        }
+        val needsMsg = resolved == null ||
+            resolved!!.id <= 0 ||
+            (!resolved!!.local.isDownloadingCompleted && !resolved!!.local.canBeDownloaded)
+        if (needsMsg && cloudFile.telegramChatId != 0L && cloudFile.telegramMessageId > 0L) {
+            val msg = runCatching {
+                tdLibManager.send(TdApi.GetMessage(cloudFile.telegramChatId, cloudFile.telegramMessageId))
+            }.getOrNull()
+            val extracted = when (val content = msg?.content) {
+                is TdApi.MessageVideo -> content.video.video
+                is TdApi.MessageAnimation -> content.animation.animation
+                is TdApi.MessageAudio -> content.audio.audio
+                is TdApi.MessageVoiceNote -> content.voiceNote.voice
+                is TdApi.MessageVideoNote -> content.videoNote.video
+                is TdApi.MessageDocument -> content.document.document
+                is TdApi.MessagePhoto -> content.photo.sizes.maxByOrNull { it.photo.size }?.photo
+                else -> null
+            }
+            if (extracted != null && extracted.id > 0) {
+                resolved = extracted
+            }
+        }
+        return resolved
+    }
+
     suspend fun downloadCloudFile(
         transferId: String,
         cloudFile: CloudFileEntity,
         exportToDownloads: Boolean
     ): Result<String> {
+        var activeDownloadFileId = 0
         return try {
             transferDao.updateStatus(transferId, TransferEntity.STATUS_RUNNING)
 
@@ -625,22 +663,21 @@ class TelegramStorageRepository(
                 f.exists() && f.length() > 0L && (cloudFile.sizeBytes <= 0L || f.length() >= cloudFile.sizeBytes)
             }
             var resolvedFileId = cloudFile.telegramFileId
+            var resolvedSize = cloudFile.sizeBytes
             val localFilePath = if (existingLocal != null) {
                 existingLocal
             } else {
-                val tdFile = runCatching {
-                    val direct = if (resolvedFileId > 0) tdLibManager.send(TdApi.GetFile(resolvedFileId)) else null
-                    if (direct != null && (direct.local.isDownloadingCompleted || direct.local.canBeDownloaded)) {
-                        direct
-                    } else if (cloudFile.remoteFileId.isNotBlank()) {
-                        tdLibManager.send(TdApi.GetRemoteFile(cloudFile.remoteFileId, null))
-                    } else {
-                        direct
-                    }
-                }.getOrNull()
+                val tdFile = resolveFreshTdFile(cloudFile)
                 if (tdFile != null && tdFile.id > 0) {
                     resolvedFileId = tdFile.id
+                    if (resolvedSize <= 0L) {
+                        resolvedSize = tdFile.size.takeIf { it > 0L } ?: tdFile.expectedSize
+                    }
                 }
+                if (resolvedFileId <= 0) {
+                    throw IllegalStateException("Telegram file unavailable for download")
+                }
+                activeDownloadFileId = resolvedFileId
                 transferDao.updateTelegramFileId(transferId, resolvedFileId)
                 if (tdFile != null && tdFile.local.isDownloadingCompleted && tdFile.local.path.isNotBlank() &&
                     File(tdFile.local.path).exists()
@@ -660,6 +697,7 @@ class TelegramStorageRepository(
                 }
             }
 
+            val finalBytes = File(localFilePath).length().takeIf { it > 0L } ?: resolvedSize
             cloudFileDao.updateLocalPath(cloudFile.id, localFilePath)
             val exportedUriOrPath = if (exportToDownloads) {
                 deviceStorageHelper.exportToDeviceDownloads(
@@ -673,11 +711,13 @@ class TelegramStorageRepository(
             }
             transferDao.updateExportLocation(transferId, exportedUriOrPath, localFilePath)
             speedSamples.remove(resolvedFileId)
-            transferDao.updateProgress(transferId, cloudFile.sizeBytes, cloudFile.sizeBytes, TransferEntity.STATUS_COMPLETED, 0L, -1L)
+            transferDao.updateProgress(transferId, finalBytes, finalBytes, TransferEntity.STATUS_COMPLETED, 0L, -1L)
             Result.success(exportedUriOrPath)
         } catch (ce: CancellationException) {
+            if (activeDownloadFileId > 0) pendingDownloads.remove(activeDownloadFileId)
             throw ce
         } catch (err: Throwable) {
+            if (activeDownloadFileId > 0) pendingDownloads.remove(activeDownloadFileId)
             val current = transferDao.getById(transferId)
             if (current?.status != TransferEntity.STATUS_PAUSED &&
                 current?.status != TransferEntity.STATUS_CANCELLED
@@ -696,16 +736,7 @@ class TelegramStorageRepository(
         if (cached != null) return@runCatching cached
 
         var fileId = file.telegramFileId
-        val resolvedTdFile = runCatching {
-            val current = if (fileId > 0) tdLibManager.send(TdApi.GetFile(fileId)) else null
-            if (current != null && (current.local.isDownloadingCompleted || current.local.canBeDownloaded)) {
-                current
-            } else if (file.remoteFileId.isNotBlank()) {
-                tdLibManager.send(TdApi.GetRemoteFile(file.remoteFileId, null))
-            } else {
-                current
-            }
-        }.getOrNull()
+        val resolvedTdFile = resolveFreshTdFile(file)
 
         if (resolvedTdFile != null) {
             if (resolvedTdFile.local.isDownloadingCompleted &&
@@ -718,6 +749,9 @@ class TelegramStorageRepository(
             if (resolvedTdFile.id > 0) {
                 fileId = resolvedTdFile.id
             }
+        }
+        if (fileId <= 0) {
+            throw IllegalStateException("Telegram file unavailable for preview")
         }
 
         val deferred = CompletableDeferred<String>()

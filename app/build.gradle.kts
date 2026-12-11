@@ -17,12 +17,87 @@ android {
     applicationId = "com.khcloudfile.kdrive"
     minSdk = 26
     targetSdk = 36
-    versionCode = 4
-    versionName = "1.3"
+    versionCode = 6
+    versionName = "1.5"
 
+    val targetAbi = project.findProperty("kdrive.abi")?.toString()?.trim().orEmpty()
     ndk {
-      abiFilters += listOf("arm64-v8a")
+      if (targetAbi.isNotEmpty()) {
+        abiFilters += targetAbi
+      } else {
+        abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+      }
     }
+
+    val tgMask = intArrayOf(
+      0x5A, 0x3C, 0x91, 0x4E, 0x77, 0x2B, 0xD4, 0x19,
+      0x83, 0x6F, 0xA2, 0x05, 0xE1, 0x48, 0xC6, 0x33
+    )
+    fun xorHexEncode(plain: String): String {
+      if (plain.isEmpty()) return ""
+      val bytes = plain.toByteArray(Charsets.UTF_8)
+      val sb = StringBuilder(bytes.size * 2)
+      for (i in bytes.indices) {
+        val xored = (bytes[i].toInt() and 0xFF) xor (tgMask[i % tgMask.size] and 0xFF)
+        sb.append("%02x".format(xored))
+      }
+      return sb.toString()
+    }
+    val envProps = mutableMapOf<String, String>()
+    listOf(rootProject.file(".env"), project.file(".env")).forEach { f ->
+      if (f.exists()) {
+        f.readLines().forEach { rawLine ->
+          val line = rawLine.trim()
+          if (line.isNotEmpty() && !line.startsWith("#") && "=" in line) {
+            val idx = line.indexOf('=')
+            val k = line.substring(0, idx).trim()
+            val v = line.substring(idx + 1).trim().trim('"').trim('\'')
+            if (v.isNotEmpty()) envProps[k] = v
+          }
+        }
+      }
+    }
+    val rawTgId = System.getenv("TELEGRAM_API_ID")?.trim().orEmpty()
+      .ifEmpty { envProps["TELEGRAM_API_ID"].orEmpty() }
+    val rawTgHash = System.getenv("TELEGRAM_API_HASH")?.trim().orEmpty()
+      .ifEmpty { envProps["TELEGRAM_API_HASH"].orEmpty() }
+    val hasDirectEnv = (rawTgId.toIntOrNull() ?: 0) > 0 &&
+      rawTgHash.length >= 16 &&
+      rawTgHash != "YOUR_TELEGRAM_API_HASH"
+
+    var obfId = if (hasDirectEnv) xorHexEncode(rawTgId) else ""
+    var obfHash = if (hasDirectEnv) xorHexEncode(rawTgHash) else ""
+    if (obfId.isEmpty() || obfHash.isEmpty()) {
+      val existingBuildConfig = layout.buildDirectory
+        .file("generated/source/buildConfig/debug/com/khcloudfile/kdrive/BuildConfig.java")
+        .get()
+        .asFile
+      if (existingBuildConfig.exists()) {
+        val text = existingBuildConfig.readText()
+        if (obfId.isEmpty()) {
+          obfId = Regex("""TG_ID_OBF\s*=\s*"([0-9a-fA-F]+)" """)
+            .find(text.replace("\";", "\" ;"))?.groupValues?.getOrNull(1).orEmpty()
+          if (obfId.isEmpty()) {
+            val plainId = Regex("""TELEGRAM_API_ID\s*=\s*"([0-9]+)" """)
+              .find(text.replace("\";", "\" ;"))?.groupValues?.getOrNull(1).orEmpty()
+            if ((plainId.toIntOrNull() ?: 0) > 0) obfId = xorHexEncode(plainId)
+          }
+        }
+        if (obfHash.isEmpty()) {
+          obfHash = Regex("""TG_HASH_OBF\s*=\s*"([0-9a-fA-F]+)" """)
+            .find(text.replace("\";", "\" ;"))?.groupValues?.getOrNull(1).orEmpty()
+          if (obfHash.isEmpty()) {
+            val plainHash = Regex("""TELEGRAM_API_HASH\s*=\s*"([^"]+)" """)
+              .find(text.replace("\";", "\" ;"))?.groupValues?.getOrNull(1).orEmpty()
+            if (plainHash.length >= 16 && plainHash != "YOUR_TELEGRAM_API_HASH") {
+              obfHash = xorHexEncode(plainHash)
+            }
+          }
+        }
+      }
+    }
+    buildConfigField("String", "TG_ID_OBF", "\"$obfId\"")
+    buildConfigField("String", "TG_HASH_OBF", "\"$obfHash\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -86,6 +161,8 @@ secrets {
   propertiesFileName = ".env"
   defaultPropertiesFileName = ".env.example"
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
+  ignoreList.add("TELEGRAM_API_ID")
+  ignoreList.add("TELEGRAM_API_HASH")
 }
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }

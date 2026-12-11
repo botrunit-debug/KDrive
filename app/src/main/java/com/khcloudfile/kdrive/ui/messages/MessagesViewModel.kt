@@ -116,6 +116,7 @@ data class MessagesUiState(
     val selectedFolderChats: List<ChatEntity> = emptyList(),
     val folderChatsMap: Map<Int, List<ChatEntity>> = emptyMap(),
     val savedMessagesChatId: Long? = null,
+    val pinnedMessage: ChatMessageUi? = null,
     val recentAttachFiles: List<RecentLocalFileUi> = emptyList(),
     val chatExtras: ChatConversationUiExtras = ChatConversationUiExtras(),
     val snackbarMessage: String? = null
@@ -137,7 +138,8 @@ private data class ConversationSlice(
     val callSession: CallSessionState?,
     val typingStates: Map<Long, String>,
     val stories: List<ChatStoriesUi>,
-    val storyViewer: ActiveStoryViewerState?
+    val storyViewer: ActiveStoryViewerState?,
+    val pinnedMessage: ChatMessageUi?
 )
 
 private data class ChatCapabilitiesSlice(
@@ -262,8 +264,9 @@ class MessagesViewModel(
 
     private val storiesSliceFlow = combine(
         messagesRepository.stories,
-        messagesRepository.activeStoryViewer
-    ) { stories, viewer -> stories to viewer }
+        messagesRepository.activeStoryViewer,
+        messagesRepository.pinnedMessage
+    ) { stories, viewer, pinned -> Triple(stories, viewer, pinned) }
 
     private val conversationFlow = combine(
         messagesRepository.openChatId,
@@ -281,15 +284,16 @@ class MessagesViewModel(
         @Suppress("UNCHECKED_CAST")
         val typing = values[4] as Map<Long, String>
         @Suppress("UNCHECKED_CAST")
-        val storyPair = values[5] as Pair<List<ChatStoriesUi>, ActiveStoryViewerState?>
+        val storyTriple = values[5] as Triple<List<ChatStoriesUi>, ActiveStoryViewerState?, ChatMessageUi?>
         ConversationSlice(
             activeChatId = chatId,
             messages = msgs,
             isLoadingMessages = loadingMsgs,
             callSession = call,
             typingStates = typing,
-            stories = storyPair.first,
-            storyViewer = storyPair.second
+            stories = storyTriple.first,
+            storyViewer = storyTriple.second,
+            pinnedMessage = storyTriple.third
         )
     }
 
@@ -452,6 +456,7 @@ class MessagesViewModel(
             selectedFolderChats = folderSlice.selectedFolderId?.let { folderSlice.folderChatsMap[it].orEmpty() }.orEmpty(),
             folderChatsMap = folderSlice.folderChatsMap,
             savedMessagesChatId = folderSlice.savedMessagesChatId,
+            pinnedMessage = conv.pinnedMessage,
             recentAttachFiles = folderSlice.recentAttachFiles,
             chatExtras = extras,
             snackbarMessage = local.snackbar
@@ -574,6 +579,30 @@ class MessagesViewModel(
         }
         val idx = audioMsgs.indexOfFirst { it.id == msg.id }.coerceAtLeast(0)
         audioPlayerManager.playTrackQueue(tracks, idx, openFullScreen = openFullScreen)
+    }
+
+    fun addChatAudioToPlaylist(msg: ChatMessageUi) {
+        val cloudFile = messagesRepository.toCloudFileEntity(msg)
+        val alreadyQueued = audioPlayerManager.state.value.queue.any { it.cloudFile.id == cloudFile.id }
+        if (alreadyQueued) {
+            snackbar.value = "Already in Music Playlist"
+            return
+        }
+        val track = AudioTrackItem(
+            cloudFile = cloudFile,
+            title = msg.audioTitle.ifBlank { msg.fileName.substringBeforeLast(".") },
+            artist = msg.audioPerformer.ifBlank { msg.senderName },
+            coverPath = msg.audioCoverPath ?: msg.thumbnailPath,
+            lyrics = msg.audioLyrics.ifBlank { msg.text },
+            localUri = msg.localPath?.let { File(it) }?.takeIf { it.exists() && it.length() > 0L }?.let { Uri.fromFile(it) },
+            tdFileId = msg.tdFileId
+        )
+        audioPlayerManager.addTracksToQueue(listOf(track), playAddedIfEmpty = false)
+        snackbar.value = "Added \"${track.title}\" to Music Playlist"
+    }
+
+    fun cycleVoicePlaybackSpeed() {
+        audioPlayerManager.cyclePlaybackSpeed()
     }
 
     fun openFullScreenAudio() {
@@ -941,6 +970,14 @@ class MessagesViewModel(
             messagesRepository.pinMessage(chatId, msg.id)
                 .onSuccess { snackbar.value = "Message pinned" }
                 .onFailure { snackbar.value = it.message ?: "Unable to pin message" }
+        }
+    }
+
+    fun unpinChatMessage(chatId: Long, messageId: Long) {
+        viewModelScope.launch {
+            messagesRepository.unpinMessage(chatId, messageId)
+                .onSuccess { snackbar.value = "Message unpinned" }
+                .onFailure { snackbar.value = it.message ?: "Unable to unpin message" }
         }
     }
 

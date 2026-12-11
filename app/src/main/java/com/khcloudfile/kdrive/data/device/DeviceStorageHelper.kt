@@ -94,6 +94,28 @@ class DeviceStorageHelper(private val context: Context) {
         }
     }
 
+    fun readUriMetadata(uri: Uri): Triple<String, Long, String> {
+        val resolver = context.contentResolver
+        var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Track_${System.currentTimeMillis()}.mp3"
+        var size = 0L
+        runCatching {
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) {
+                        cursor.getString(nameIdx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        size = cursor.getLong(sizeIdx)
+                    }
+                }
+            }
+        }
+        val mime = runCatching { resolver.getType(uri) }.getOrNull() ?: Formatters.guessMimeType(displayName)
+        return Triple(displayName, size, mime)
+    }
+
     suspend fun stageContentUri(
         uri: Uri,
         photoQuality: UploadPhotoQuality = UploadPhotoQuality.ORIGINAL
@@ -394,6 +416,14 @@ class DeviceStorageHelper(private val context: Context) {
             }
             context.startActivity(intent)
             true
+        }.getOrDefault(false)
+    }
+
+    fun canOpenContentUri(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(uriString)
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
         }.getOrDefault(false)
     }
 

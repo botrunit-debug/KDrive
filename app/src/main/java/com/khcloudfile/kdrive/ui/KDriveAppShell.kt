@@ -6,6 +6,11 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,13 +34,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.SwapVert
 import androidx.compose.material.icons.rounded.ChatBubble
-import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.Icon
@@ -71,13 +76,20 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
+import android.net.Uri
+import com.khcloudfile.kdrive.core.FileCategory
 import com.khcloudfile.kdrive.core.KDriveStrings
 import com.khcloudfile.kdrive.core.LocalKDriveStrings
 import com.khcloudfile.kdrive.data.local.db.CloudFileEntity
 import com.khcloudfile.kdrive.data.telegram.ChatMessageUi
 import com.khcloudfile.kdrive.data.telegram.MessageMediaType
 import com.khcloudfile.kdrive.di.KDriveContainer
-import com.khcloudfile.kdrive.ui.files.FilesScreen
+import com.khcloudfile.kdrive.ui.activities.CloudFilesActivity
+import com.khcloudfile.kdrive.ui.activities.DownloadsActivity
+import com.khcloudfile.kdrive.ui.activities.ExtensionsActivity
+import com.khcloudfile.kdrive.ui.activities.WatchLibraryActivity
+import com.khcloudfile.kdrive.ui.activities.WatchlistActivity
+import com.khcloudfile.kdrive.ui.extensions.ExtensionsViewModel
 import com.khcloudfile.kdrive.ui.files.FilesViewModel
 import com.khcloudfile.kdrive.ui.home.HomeScreen
 import com.khcloudfile.kdrive.ui.home.HomeViewModel
@@ -88,9 +100,12 @@ import com.khcloudfile.kdrive.ui.messages.MessagesScreen
 import com.khcloudfile.kdrive.ui.messages.MessagesViewModel
 import com.khcloudfile.kdrive.ui.messages.StoryViewerOverlay
 import com.khcloudfile.kdrive.ui.navigation.KDriveRoute
+import com.khcloudfile.kdrive.ui.navigation.WatchNestedRoute
+import com.khcloudfile.kdrive.ui.preview.AudioTrackItem
 import com.khcloudfile.kdrive.ui.preview.FullScreenMediaViewer
 import com.khcloudfile.kdrive.ui.preview.FullScreenMusicPlayerOverlay
 import com.khcloudfile.kdrive.ui.preview.MiniAudioPlayerBar
+import com.khcloudfile.kdrive.ui.preview.MxVideoPlayerScreen
 import com.khcloudfile.kdrive.ui.preview.PhotoViewerItem
 import com.khcloudfile.kdrive.ui.preview.PreviewHostScreen
 import com.khcloudfile.kdrive.ui.settings.SettingsScreen
@@ -98,6 +113,9 @@ import com.khcloudfile.kdrive.ui.settings.SettingsViewModel
 import com.khcloudfile.kdrive.ui.theme.LocalKDriveColors
 import com.khcloudfile.kdrive.ui.transfers.TransfersScreen
 import com.khcloudfile.kdrive.ui.transfers.TransfersViewModel
+import com.khcloudfile.kdrive.ui.watch.WatchScreen
+import com.khcloudfile.kdrive.ui.watch.WatchViewModel
+import java.io.File
 
 private enum class TopLevelTab(
     val route: KDriveRoute,
@@ -106,14 +124,14 @@ private enum class TopLevelTab(
     val testTag: String
 ) {
     HOME(KDriveRoute.Home, Icons.Rounded.Home, Icons.Outlined.Home, "nav_home"),
-    FILES(KDriveRoute.Files(), Icons.Rounded.Folder, Icons.Outlined.Folder, "nav_files"),
+    WATCH(KDriveRoute.Watch, Icons.Rounded.PlayCircle, Icons.Outlined.PlayCircle, "nav_watch"),
     MESSAGES(KDriveRoute.Messages, Icons.Rounded.ChatBubble, Icons.Outlined.ChatBubbleOutline, "nav_messages"),
     TRANSFERS(KDriveRoute.Transfers, Icons.Rounded.SwapVert, Icons.Outlined.SwapVert, "nav_transfers"),
     SETTINGS(KDriveRoute.Settings, Icons.Rounded.Settings, Icons.Outlined.Settings, "nav_settings");
 
     fun label(strings: KDriveStrings): String = when (this) {
         HOME -> strings.navHome
-        FILES -> strings.navFiles
+        WATCH -> strings.navWatch
         MESSAGES -> strings.navMessages
         TRANSFERS -> strings.navTransfers
         SETTINGS -> strings.navSettings
@@ -125,6 +143,8 @@ fun KDriveAppShell(
     container: KDriveContainer,
     homeViewModel: HomeViewModel,
     filesViewModel: FilesViewModel,
+    watchViewModel: WatchViewModel,
+    extensionsViewModel: ExtensionsViewModel,
     messagesViewModel: MessagesViewModel,
     transfersViewModel: TransfersViewModel,
     settingsViewModel: SettingsViewModel
@@ -135,10 +155,18 @@ fun KDriveAppShell(
 
     val homeState by homeViewModel.uiState.collectAsStateWithLifecycle()
     val filesState by filesViewModel.uiState.collectAsStateWithLifecycle()
+    val watchState by watchViewModel.uiState.collectAsStateWithLifecycle()
+    val extensionsState by extensionsViewModel.uiState.collectAsStateWithLifecycle()
     val messagesState by messagesViewModel.uiState.collectAsStateWithLifecycle()
     val transfersState by transfersViewModel.uiState.collectAsStateWithLifecycle()
     val settingsState by settingsViewModel.uiState.collectAsStateWithLifecycle()
     val audioState by container.audioPlayerManager.state.collectAsStateWithLifecycle()
+    val allCloudFiles by container.storageRepository.allFiles.collectAsStateWithLifecycle(emptyList())
+    val availableCloudAudio = remember(allCloudFiles) {
+        allCloudFiles.filter {
+            it.category == FileCategory.AUDIO.name || it.mimeType.startsWith("audio/", ignoreCase = true)
+        }
+    }
 
     var previewFile by remember { mutableStateOf<CloudFileEntity?>(null) }
     var photoViewerSession by remember { mutableStateOf<Pair<List<PhotoViewerItem>, Int>?>(null) }
@@ -171,6 +199,7 @@ fun KDriveAppShell(
     ) { }
 
     LaunchedEffect(Unit) {
+        container.messagesRepository.syncChatsAsync(force = false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 context,
@@ -210,16 +239,31 @@ fun KDriveAppShell(
         }
     }
 
+    LaunchedEffect(watchState.statusMessage) {
+        watchState.statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            watchViewModel.clearStatusMessage()
+        }
+    }
+
+    LaunchedEffect(extensionsState.statusMessage) {
+        extensionsState.statusMessage?.let { msg ->
+            snackbarHostState.showSnackbar(msg)
+            extensionsViewModel.clearStatusMessage()
+        }
+    }
+
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDest = navBackStackEntry?.destination
 
     val activeTab = when {
-        currentDest?.hasRoute<KDriveRoute.Files>() == true -> TopLevelTab.FILES
+        currentDest?.hasRoute<KDriveRoute.Watch>() == true -> TopLevelTab.WATCH
         currentDest?.hasRoute<KDriveRoute.Messages>() == true -> TopLevelTab.MESSAGES
         currentDest?.hasRoute<KDriveRoute.Transfers>() == true -> TopLevelTab.TRANSFERS
         currentDest?.hasRoute<KDriveRoute.Settings>() == true -> TopLevelTab.SETTINGS
         else -> TopLevelTab.HOME
     }
+    val hideMainNavigation = activeTab == TopLevelTab.WATCH
 
     fun navigateToTab(route: KDriveRoute, preserveState: Boolean = true) {
         navController.navigate(route) {
@@ -240,7 +284,7 @@ fun KDriveAppShell(
                 .background(MaterialTheme.colorScheme.background)
         ) {
             val strings = LocalKDriveStrings.current
-            if (useRail) {
+            if (useRail && !hideMainNavigation) {
                 NavigationRail(
                     modifier = Modifier
                         .fillMaxHeight()
@@ -274,26 +318,28 @@ fun KDriveAppShell(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
                 bottomBar = {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .background(MaterialTheme.colorScheme.background)
-                    ) {
-                        MiniAudioPlayerBar(
-                            state = audioState,
-                            onOpenFullScreen = { container.audioPlayerManager.openFullScreen() },
-                            onTogglePlayPause = { container.audioPlayerManager.togglePlayPause() },
-                            onSeekBack = { container.audioPlayerManager.seekBy(-15_000L) },
-                            onSeekForward = { container.audioPlayerManager.seekBy(15_000L) },
-                            onClose = { container.audioPlayerManager.stopAndClose() }
-                        )
-                        if (!useRail) {
-                            KDriveBottomNavBar(
-                                activeTab = activeTab,
-                                hasActiveTransfers = transfersState.active.isNotEmpty(),
-                                hasUnreadMessages = messagesState.totalUnread > 0,
-                                onSelectTab = { tab -> navigateToTab(tab.route) }
+                    if (!hideMainNavigation) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.background)
+                        ) {
+                            MiniAudioPlayerBar(
+                                state = audioState,
+                                onOpenFullScreen = { container.audioPlayerManager.openFullScreen() },
+                                onTogglePlayPause = { container.audioPlayerManager.togglePlayPause() },
+                                onSeekBack = { container.audioPlayerManager.seekBy(-15_000L) },
+                                onSeekForward = { container.audioPlayerManager.seekBy(15_000L) },
+                                onClose = { container.audioPlayerManager.stopAndClose() }
                             )
+                            if (!useRail) {
+                                KDriveBottomNavBar(
+                                    activeTab = activeTab,
+                                    hasActiveTransfers = transfersState.active.isNotEmpty(),
+                                    hasUnreadMessages = messagesState.totalUnread > 0,
+                                    onSelectTab = { tab -> navigateToTab(tab.route) }
+                                )
+                            }
                         }
                     }
                 }
@@ -303,23 +349,23 @@ fun KDriveAppShell(
                     startDestination = KDriveRoute.Home,
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
+                        .then(if (hideMainNavigation) Modifier else Modifier.statusBarsPadding())
                         .padding(innerPadding)
                 ) {
                     composable<KDriveRoute.Home> {
                         HomeScreen(
                             uiState = homeState,
                             onOpenSearch = {
-                                navigateToTab(KDriveRoute.Files(focusSearch = true), preserveState = false)
+                                CloudFilesActivity.launch(context, focusSearch = true)
                             },
                             onOpenFolder = { folderId ->
-                                navigateToTab(KDriveRoute.Files(folderId = folderId), preserveState = false)
+                                CloudFilesActivity.launch(context, folderId = folderId)
                             },
                             onOpenCategoryFilter = { filter ->
-                                navigateToTab(KDriveRoute.Files(initialFilter = filter), preserveState = false)
+                                CloudFilesActivity.launch(context, initialFilter = filter)
                             },
                             onOpenStarred = {
-                                navigateToTab(KDriveRoute.Files(initialFilter = "STARRED"), preserveState = false)
+                                CloudFilesActivity.launch(context, initialFilter = "STARRED")
                             },
                             onOpenTransfers = {
                                 navigateToTab(KDriveRoute.Transfers)
@@ -334,39 +380,37 @@ fun KDriveAppShell(
                         )
                     }
 
-                    composable<KDriveRoute.Files> { backStackEntry ->
-                        val args = backStackEntry.toRoute<KDriveRoute.Files>()
-                        LaunchedEffect(args.folderId, args.initialFilter) {
-                            filesViewModel.applyRouteArgs(args.folderId, args.initialFilter)
+                    composable<KDriveRoute.Watch> {
+                        val watchNavController = rememberNavController()
+                        NavHost(
+                            navController = watchNavController,
+                            startDestination = WatchNestedRoute.Feed,
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            composable<WatchNestedRoute.Feed> {
+                                WatchScreen(
+                                    uiState = watchState,
+                                    onSelectProvider = watchViewModel::selectProvider,
+                                    onSelectCategory = watchViewModel::selectCategory,
+                                    onRefresh = watchViewModel::refreshFeed,
+                                    onOpenSearch = watchViewModel::openGlobalSearch,
+                                    onCloseSearch = watchViewModel::closeGlobalSearch,
+                                    onSearchQueryChange = watchViewModel::updateSearchQuery,
+                                    onSubmitSearch = watchViewModel::submitSearchNow,
+                                    onOpenItem = watchViewModel::openMediaItem,
+                                    onPlayHeroItem = watchViewModel::playMediaItemDirectly,
+                                    onCloseDetail = watchViewModel::closeDetail,
+                                    onToggleWatchlist = watchViewModel::toggleWatchlist,
+                                    onPlayEpisode = watchViewModel::playEpisode,
+                                    onDownloadEpisode = watchViewModel::downloadEpisode,
+                                    onNavigateHome = { navigateToTab(KDriveRoute.Home) },
+                                    onOpenLibrary = { WatchLibraryActivity.launch(context) },
+                                    onOpenWatchlist = { WatchlistActivity.launch(context) },
+                                    onOpenExtensions = { ExtensionsActivity.launch(context) },
+                                    onOpenDownloads = { DownloadsActivity.launch(context) }
+                                )
+                            }
                         }
-                        FilesScreen(
-                            uiState = filesState,
-                            onOpenFolder = filesViewModel::openFolder,
-                            onSearchQueryChange = filesViewModel::setSearchQuery,
-                            onTypeFilterChange = filesViewModel::setTypeFilter,
-                            onDateFilterChange = filesViewModel::setDateFilter,
-                            onSortChange = filesViewModel::setSort,
-                            onToggleViewMode = filesViewModel::toggleViewMode,
-                            onToggleSelection = filesViewModel::toggleSelection,
-                            onSelectAll = { filesViewModel.selectAll(filesState.files) },
-                            onClearSelection = filesViewModel::clearSelection,
-                            onSyncNow = filesViewModel::syncNow,
-                            onUploadUris = filesViewModel::uploadFiles,
-                            onDownloadFiles = filesViewModel::downloadFiles,
-                            onCreateFolder = filesViewModel::createFolder,
-                            onRenameFolder = filesViewModel::renameFolder,
-                            onDeleteFolder = filesViewModel::deleteFolder,
-                            onRenameFile = filesViewModel::renameFile,
-                            onMoveFiles = filesViewModel::moveFiles,
-                            onCopyFile = filesViewModel::copyFile,
-                            onSetStarred = filesViewModel::setStarred,
-                            onTogglePinned = filesViewModel::togglePinned,
-                            onToggleHideFromRecent = filesViewModel::toggleHideFromRecent,
-                            onMoveToSecret = filesViewModel::moveToSecretFolder,
-                            onDeleteFiles = filesViewModel::deleteFiles,
-                            onShareFiles = filesViewModel::shareFiles,
-                            onPreviewFile = { file -> previewFile = file }
-                        )
                     }
 
                     composable<KDriveRoute.Messages> {
@@ -423,6 +467,8 @@ fun KDriveAppShell(
                         SettingsScreen(
                             uiState = settingsState,
                             viewModel = settingsViewModel,
+                            extensionsState = extensionsState,
+                            extensionsViewModel = extensionsViewModel,
                             onPreviewFile = { file -> previewFile = file },
                             onOpenChatFolder = { folderId ->
                                 messagesViewModel.selectCustomFolder(folderId)
@@ -435,7 +481,11 @@ fun KDriveAppShell(
         }
 
         // Full-Screen Chat Conversation Overlay
-        AnimatedVisibility(visible = messagesState.activeChat != null) {
+        AnimatedVisibility(
+            visible = messagesState.activeChat != null,
+            enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))
+        ) {
             messagesState.activeChat?.let { activeChat ->
                 ChatConversationScreen(
                     chat = activeChat,
@@ -546,13 +596,24 @@ fun KDriveAppShell(
                     onPlayChatAudio = { msg, openFull ->
                         messagesViewModel.playChatAudio(msg, openFull)
                     },
-                    onFindMusic = { messagesViewModel.findMusicInChat(activeChat.chatId) }
+                    onFindMusic = { messagesViewModel.findMusicInChat(activeChat.chatId) },
+                    pinnedMessage = messagesState.pinnedMessage,
+                    onUnpinMessage = { msg -> messagesViewModel.unpinChatMessage(activeChat.chatId, msg.id) },
+                    onAddAudioToPlaylist = messagesViewModel::addChatAudioToPlaylist,
+                    onDownloadMedia = { msg ->
+                        filesViewModel.downloadFiles(listOf(container.messagesRepository.toCloudFileEntity(msg)))
+                    },
+                    onCycleVoiceSpeed = messagesViewModel::cycleVoicePlaybackSpeed
                 )
             }
         }
 
         // Full-Screen Chat Profile Overlay (Description, TG Link, Media | Files | Links | Groups)
-        AnimatedVisibility(visible = messagesState.chatExtras.isProfileOpen && messagesState.chatExtras.chatProfile != null) {
+        AnimatedVisibility(
+            visible = messagesState.chatExtras.isProfileOpen && messagesState.chatExtras.chatProfile != null,
+            enter = slideInHorizontally(tween(240)) { it } + fadeIn(tween(180)),
+            exit = slideOutHorizontally(tween(220)) { it } + fadeOut(tween(160))
+        ) {
             messagesState.chatExtras.chatProfile?.let { profile ->
                 ChatProfileOverlay(
                     profileInfo = profile,
@@ -583,9 +644,19 @@ fun KDriveAppShell(
         // Full-Screen Preview Modal
         AnimatedVisibility(visible = previewFile != null) {
             previewFile?.let { file ->
+                val previewPlaylist = remember(previewFile?.id, messagesState.activeMessages, filesState.files, homeState.recentFiles) {
+                    if (file.id.startsWith("chat_")) {
+                        messagesState.activeMessages
+                            .filter { it.mediaType == MessageMediaType.VIDEO }
+                            .map { container.messagesRepository.toCloudFileEntity(it) }
+                            .ifEmpty { listOf(file) }
+                    } else {
+                        filesState.files.ifEmpty { homeState.recentFiles }
+                    }
+                }
                 PreviewHostScreen(
                     targetFile = file,
-                    allFiles = filesState.files.ifEmpty { homeState.recentFiles },
+                    allFiles = previewPlaylist,
                     tdLibManager = container.tdLibManager,
                     storageRepository = container.storageRepository,
                     deviceStorageHelper = container.deviceStorageHelper,
@@ -597,6 +668,44 @@ fun KDriveAppShell(
                         filesViewModel.downloadFiles(listOf(target))
                     },
                     onClose = { previewFile = null }
+                )
+            }
+        }
+
+        // Full-Screen CS3 ExoPlayer Overlay (from Watch Tab)
+        AnimatedVisibility(visible = watchState.playbackLaunch != null) {
+            watchState.playbackLaunch?.let { launch ->
+                MxVideoPlayerScreen(
+                    cloudFile = launch.fileEntity,
+                    allFiles = listOf(launch.fileEntity),
+                    tdLibManager = container.tdLibManager,
+                    storageRepository = container.storageRepository,
+                    deviceStorageHelper = container.deviceStorageHelper,
+                    sessionStore = container.sessionStore,
+                    localProxyServer = container.localProxyServer,
+                    cs3Engine = container.cs3Engine,
+                    audioPlayerManager = container.audioPlayerManager,
+                    onExplicitDownload = { target ->
+                        if (target.remoteFileId.startsWith("http://", true) ||
+                            target.remoteFileId.startsWith("https://", true)
+                        ) {
+                            container.transferScheduler.enqueueWatchDownload(
+                                file = target,
+                                headers = launch.resolvedPlayback.headers
+                            )
+                            android.widget.Toast.makeText(
+                                context,
+                                "Queued in Transfers: ${target.name}",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        } else {
+                            filesViewModel.downloadFiles(listOf(target))
+                        }
+                    },
+                    onClose = watchViewModel::closePlayback,
+                    initialEpisodes = launch.episodes,
+                    initialEpisodeIndex = launch.episodeIndex,
+                    initialHeaders = launch.resolvedPlayback.headers
                 )
             }
         }
@@ -693,6 +802,7 @@ fun KDriveAppShell(
         AnimatedVisibility(visible = audioState.isFullScreenOpen && audioState.activeFile != null) {
             FullScreenMusicPlayerOverlay(
                 state = audioState,
+                availableCloudAudio = availableCloudAudio,
                 onTogglePlayPause = { container.audioPlayerManager.togglePlayPause() },
                 onSeekTo = { pos -> container.audioPlayerManager.seekTo(pos) },
                 onSkipNext = { container.audioPlayerManager.skipNext() },
@@ -708,7 +818,30 @@ fun KDriveAppShell(
                 onClose = { container.audioPlayerManager.closeFullScreen() },
                 onStopAndClose = { container.audioPlayerManager.stopAndClose() },
                 onRemoveQueueTracks = { indices -> container.audioPlayerManager.removeTracksAtIndices(indices) },
-                onClearQueue = { container.audioPlayerManager.clearQueue() }
+                onClearQueue = { container.audioPlayerManager.clearQueue() },
+                onAddCloudAudioTracks = { selected ->
+                    val mapped = selected.map { file ->
+                        val localUri = file.localPath?.takeIf { it.isNotBlank() }
+                            ?.let(::File)?.takeIf { it.exists() && it.length() > 0L }
+                            ?.let(Uri::fromFile)
+                        AudioTrackItem(
+                            cloudFile = file,
+                            title = file.name.substringBeforeLast('.'),
+                            artist = "KDrive Audio",
+                            coverPath = file.thumbnailPath,
+                            localUri = localUri,
+                            tdFileId = file.telegramFileId
+                        )
+                    }
+                    container.audioPlayerManager.addTracksToQueue(mapped, playAddedIfEmpty = true)
+                },
+                onAddLocalAudioUris = { uris ->
+                    container.audioPlayerManager.addLocalUrisToQueue(
+                        uris = uris,
+                        metadataResolver = { uri -> container.deviceStorageHelper.readUriMetadata(uri) },
+                        openFullScreen = true
+                    )
+                }
             )
         }
     }

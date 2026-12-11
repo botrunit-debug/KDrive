@@ -7,11 +7,7 @@ sealed interface KDriveRoute {
     data object Home : KDriveRoute
 
     @Serializable
-    data class Files(
-        val folderId: String? = null,
-        val initialFilter: String? = null,
-        val focusSearch: Boolean = false
-    ) : KDriveRoute
+    data object Watch : KDriveRoute
 
     @Serializable
     data object Messages : KDriveRoute
@@ -21,4 +17,9 @@ sealed interface KDriveRoute {
 
     @Serializable
     data object Settings : KDriveRoute
+}
+
+sealed interface WatchNestedRoute {
+    @Serializable
+    data object Feed : WatchNestedRoute
 }
