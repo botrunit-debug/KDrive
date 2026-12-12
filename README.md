@@ -3,7 +3,8 @@
 KDrive (`com.khcloudfile.kdrive`) is a modern Android cloud file manager built with Kotlin, Jetpack Compose, Material Design 3, Room, WorkManager, Media3, and Telegram's native MTProto client (TDLib).
 
 ## Features
-- **Mandatory Telegram Login Gate**: Phone number + country code, OTP verification, and 2FA cloud password. Cloud storage remains completely locked until TDLib reaches `AuthorizationStateReady`.
+- **Login with optional guest mode**: Phone number + country code, OTP verification, and 2FA cloud password. Tap **Skip** on the login screen to browse the **Watch** tab without an account; Telegram-backed screens stay locked until you log in from **Settings**.
+- **Watch tab with real CloudStream 3 extensions**: Load genuine `.cs3` plugins (DEX) from repositories or files, then browse home rows, search, open details, and play streams. No Telegram login is required for Watch.
 - **Encrypted Session & App Lock**: Keystore-backed `EncryptedSharedPreferences` protects the TDLib database encryption key, session preferences, and optional 4-digit PIN + Biometric lock.
 - **Telegram Cloud Backend**: Store files in **Saved Messages** or a dedicated **KDrive Cloud Forum** private supergroup (with Telegram Forum Topics mapped to folders).
 - **Large File Support**: Files up to 2 GB upload directly via TDLib; files larger than 2 GB automatically split into 1.9 GB resumable parts.

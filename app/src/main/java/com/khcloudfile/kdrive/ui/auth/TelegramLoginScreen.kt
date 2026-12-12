@@ -108,6 +108,7 @@ fun TelegramLoginScreen(
     onSubmitPassword: () -> Unit,
     onRetryInit: () -> Unit,
     onConsumeSnackbar: () -> Unit = {},
+    onSkip: (() -> Unit)? = null,
     isAddAccountMode: Boolean = false,
     onCancelAddAccount: (() -> Unit)? = null
 ) {
@@ -163,6 +164,22 @@ fun TelegramLoginScreen(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = "Back to Settings",
                         tint = MaterialTheme.colorScheme.onBackground
+                    )
+                }
+            }
+
+            if (!isAddAccountMode && onSkip != null) {
+                TextButton(
+                    onClick = onSkip,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(12.dp)
+                        .testTag("login_skip_btn")
+                ) {
+                    Text(
+                        text = "Skip",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }

@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material3.Button
@@ -130,6 +131,7 @@ fun WatchScreen(
     onOpenWatchlist: () -> Unit,
     onOpenExtensions: () -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -374,6 +376,15 @@ fun WatchScreen(
                                 onOpenDownloads()
                             },
                             modifier = Modifier.testTag("watch_menu_downloads")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Settings", color = Cs3TextPrimary) },
+                            leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, tint = Cs3TextPrimary) },
+                            onClick = {
+                                showOverflowMenu = false
+                                onOpenSettings()
+                            },
+                            modifier = Modifier.testTag("watch_menu_settings")
                         )
                     }
                 }

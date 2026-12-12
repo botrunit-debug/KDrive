@@ -17,8 +17,8 @@ android {
     applicationId = "com.khcloudfile.kdrive"
     minSdk = 26
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.5"
+    versionCode = 7
+    versionName = "1.6"
 
     val targetAbi = project.findProperty("kdrive.abi")?.toString()?.trim().orEmpty()
     ndk {
@@ -167,10 +167,59 @@ secrets {
 
 googleServices { missingGoogleServicesStrategy = MissingGoogleServicesStrategy.WARN }
 
+// ---------------------------------------------------------------------------
+// CloudStream 3 runtime
+//
+// app/libs/cloudstream3.jar is the real CloudStream core (compiled against the
+// desktop/JVM target). Extensions are .cs3 DEX archives loaded at runtime with
+// a PathClassLoader; they link against these classes. A few classes in the jar
+// are desktop-only landmines in an Android app and are replaced by host
+// shadows in app/src/main/java/com/lagradost/cloudstream3:
+//   * WebViewResolver / CloudflareKiller — JVM no-op stubs, replaced by real
+//     Android WebView implementations.
+//   * CloudStreamApp — implements Coil 3, which this app does not ship; the
+//     shadow provides the context + persisted key/value store plugins use.
+//   * MainActivity — CloudStream's own screen; the shadow forwards to KDrive.
+//   * plugins/Plugin — newer extensions read the Compose `$stable` field.
+// The R classes of the jar are dropped so they cannot collide with this app's.
+val cloudstreamRawJar = file("libs/cloudstream3.jar")
+val cloudstreamCleanJar = tasks.register<org.gradle.api.tasks.bundling.Jar>("cloudstreamJarClean") {
+  archiveFileName.set("cloudstream3-clean.jar")
+  destinationDirectory.set(layout.buildDirectory.dir("intermediates/cloudstream-clean"))
+  from(zipTree(cloudstreamRawJar)) {
+    exclude { element ->
+      val path = element.path
+      val name = path.substringAfterLast('/')
+      val isRClass = name == "R.class" || (name.startsWith("R$") && name.endsWith(".class"))
+      val isCloudStreamR = path == "com/lagradost/cloudstream3/R.class" ||
+        (path.startsWith("com/lagradost/cloudstream3/R$") && name.endsWith(".class"))
+      isRClass && !isCloudStreamR
+    }
+    exclude("com/lagradost/cloudstream3/network/WebViewResolver*.class")
+    exclude("com/lagradost/cloudstream3/network/CloudflareKiller*.class")
+    exclude("com/lagradost/cloudstream3/CloudStreamApp*.class")
+    exclude("com/lagradost/cloudstream3/MainActivity.class")
+    exclude("com/lagradost/cloudstream3/MainActivity\$*.class")
+    exclude("com/lagradost/cloudstream3/databinding/ToastBinding.class")
+    exclude("com/lagradost/cloudstream3/plugins/Plugin.class")
+  }
+  duplicatesStrategy = org.gradle.api.file.DuplicatesStrategy.EXCLUDE
+}
+
 // Some unused dependencies are commented out below instead of being removed.
 // This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
+  implementation(files(cloudstreamCleanJar))
+  implementation(files("libs/quickjs-kt-android-1.0.5-nuvio.aar"))
+  // CloudStream extension runtime dependencies (the jar is compiled against
+  // these, extensions expect them in the host, and none are bundled).
+  implementation("androidx.appcompat:appcompat:1.7.0")
+  implementation("com.google.android.material:material:1.12.0")
+  implementation("androidx.preference:preference-ktx:1.2.1")
+  implementation("com.google.code.gson:gson:2.11.0")
+  implementation("org.jsoup:jsoup:1.22.2")
+  implementation("com.github.Blatzar:NiceHttp:0.4.18")
   // implementation(platform(libs.firebase.bom))
   // implementation(libs.accompanist.permissions)
   implementation(libs.androidx.activity.compose)

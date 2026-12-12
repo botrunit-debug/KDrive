@@ -1,4 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.KDrive" parent="android:Theme.DeviceDefault.NoActionBar" />
+
+    <!-- MainActivity is an AppCompatActivity so CloudStream extensions that
+         cast the host context to AppCompatActivity (MovieBox and the Phisher
+         repo do this in load()) link and run. Only that one activity uses it;
+         the rest of the app keeps the DeviceDefault window theme. -->
+    <style name="Theme.KDrive.Compat" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
 </resources>

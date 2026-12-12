@@ -19,6 +19,9 @@ dependencyResolutionManagement {
   repositories {
     google()
     mavenCentral()
+    // NiceHttp (CloudStream's HTTP layer) and a few extension dependencies are
+    // published on JitPack only.
+    maven { url = uri("https://jitpack.io") }
   }
 }
 

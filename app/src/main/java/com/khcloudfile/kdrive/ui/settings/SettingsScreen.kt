@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -93,6 +95,8 @@ fun SettingsScreen(
     extensionsViewModel: ExtensionsViewModel,
     onPreviewFile: (CloudFileEntity) -> Unit,
     onOpenChatFolder: (Int) -> Unit = {},
+    isGuest: Boolean = false,
+    onRequestLogin: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val kColors = LocalKDriveColors.current
@@ -139,12 +143,20 @@ fun SettingsScreen(
             modifier = modifier
         )
     } else {
-        val visiblePages = remember(searchQuery) {
+        val visiblePages = remember(searchQuery, isGuest) {
+            val availablePages = if (isGuest) {
+                // Telegram-account-only pages make no sense for a guest.
+                SettingsSubPage.entries.filter {
+                    it != SettingsSubPage.ACCOUNT && it != SettingsSubPage.DEVICES
+                }
+            } else {
+                SettingsSubPage.entries
+            }
             val q = searchQuery.trim().lowercase()
             if (q.isEmpty()) {
-                SettingsSubPage.entries
+                availablePages
             } else {
-                SettingsSubPage.entries.filter { page ->
+                availablePages.filter { page ->
                     page.title.lowercase().contains(q) ||
                         page.subtitle.lowercase().contains(q) ||
                         searchKeywordsForPage(page).contains(q)
@@ -208,24 +220,36 @@ fun SettingsScreen(
                         expanded = showTopMenu,
                         onDismissRequest = { showTopMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Edit Profile") },
-                            leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                            onClick = {
-                                showTopMenu = false
-                                showProfileDetail = true
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Log Out", color = MaterialTheme.colorScheme.error) },
-                            leadingIcon = {
-                                Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            },
-                            onClick = {
-                                showTopMenu = false
-                                showLogoutDialog = true
-                            }
-                        )
+                        if (isGuest) {
+                            DropdownMenuItem(
+                                text = { Text("Log in with Telegram") },
+                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    onRequestLogin()
+                                },
+                                modifier = Modifier.testTag("settings_login_menu_item")
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Edit Profile") },
+                                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
+                                onClick = {
+                                    showTopMenu = false
+                                    showProfileDetail = true
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Log Out", color = MaterialTheme.colorScheme.error) },
+                                leadingIcon = {
+                                    Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                },
+                                onClick = {
+                                    showTopMenu = false
+                                    showLogoutDialog = true
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -250,8 +274,72 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Guest-mode login card (replaces the Telegram profile header)
+                if (searchQuery.isBlank() && isGuest) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+                                .testTag("settings_guest_card")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(18.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .background(kColors.telegramAccent.copy(alpha = 0.16f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Person,
+                                            contentDescription = null,
+                                            tint = kColors.telegramAccent
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Guest mode",
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "Telegram access is off. Log in to use your cloud drive, chats and transfers.",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(14.dp))
+                                Button(
+                                    onClick = onRequestLogin,
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = kColors.telegramAccent,
+                                        contentColor = Color(0xFF061320)
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("settings_guest_login_btn")
+                                ) {
+                                    Text("Log in with Telegram", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // Centered Profile Header with Blue Camera Badge
-                if (searchQuery.isBlank()) {
+                if (searchQuery.isBlank() && !isGuest) {
                     item {
                         val profile = uiState.profile
                         Column(

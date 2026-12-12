@@ -89,6 +89,7 @@ import com.khcloudfile.kdrive.ui.activities.DownloadsActivity
 import com.khcloudfile.kdrive.ui.activities.ExtensionsActivity
 import com.khcloudfile.kdrive.ui.activities.WatchLibraryActivity
 import com.khcloudfile.kdrive.ui.activities.WatchlistActivity
+import com.khcloudfile.kdrive.ui.components.TelegramRequiredScreen
 import com.khcloudfile.kdrive.ui.extensions.ExtensionsViewModel
 import com.khcloudfile.kdrive.ui.files.FilesViewModel
 import com.khcloudfile.kdrive.ui.home.HomeScreen
@@ -147,7 +148,9 @@ fun KDriveAppShell(
     extensionsViewModel: ExtensionsViewModel,
     messagesViewModel: MessagesViewModel,
     transfersViewModel: TransfersViewModel,
-    settingsViewModel: SettingsViewModel
+    settingsViewModel: SettingsViewModel,
+    isGuest: Boolean = false,
+    onRequestLogin: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val navController = rememberNavController()
@@ -198,15 +201,17 @@ fun KDriveAppShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(Unit) {
-        container.messagesRepository.syncChatsAsync(force = false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val granted = ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-            if (!granted) {
-                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+    LaunchedEffect(isGuest) {
+        if (!isGuest) {
+            container.messagesRepository.syncChatsAsync(force = false)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS
+                ) == PackageManager.PERMISSION_GRANTED
+                if (!granted) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
             }
         }
     }
@@ -346,38 +351,42 @@ fun KDriveAppShell(
             ) { innerPadding ->
                 NavHost(
                     navController = navController,
-                    startDestination = KDriveRoute.Home,
+                    startDestination = if (isGuest) KDriveRoute.Watch else KDriveRoute.Home,
                     modifier = Modifier
                         .fillMaxSize()
                         .then(if (hideMainNavigation) Modifier else Modifier.statusBarsPadding())
                         .padding(innerPadding)
                 ) {
                     composable<KDriveRoute.Home> {
-                        HomeScreen(
-                            uiState = homeState,
-                            onOpenSearch = {
-                                CloudFilesActivity.launch(context, focusSearch = true)
-                            },
-                            onOpenFolder = { folderId ->
-                                CloudFilesActivity.launch(context, folderId = folderId)
-                            },
-                            onOpenCategoryFilter = { filter ->
-                                CloudFilesActivity.launch(context, initialFilter = filter)
-                            },
-                            onOpenStarred = {
-                                CloudFilesActivity.launch(context, initialFilter = "STARRED")
-                            },
-                            onOpenTransfers = {
-                                navigateToTab(KDriveRoute.Transfers)
-                            },
-                            onOpenSettings = {
-                                navigateToTab(KDriveRoute.Settings)
-                            },
-                            onPreviewFile = { file -> previewFile = file },
-                            onSyncNow = homeViewModel::syncNow,
-                            onCreateFolder = homeViewModel::createFolder,
-                            onUploadUris = { uris -> homeViewModel.uploadFiles(uris) }
-                        )
+                        if (isGuest) {
+                            TelegramRequiredScreen(onLoginClick = onRequestLogin)
+                        } else {
+                            HomeScreen(
+                                uiState = homeState,
+                                onOpenSearch = {
+                                    CloudFilesActivity.launch(context, focusSearch = true)
+                                },
+                                onOpenFolder = { folderId ->
+                                    CloudFilesActivity.launch(context, folderId = folderId)
+                                },
+                                onOpenCategoryFilter = { filter ->
+                                    CloudFilesActivity.launch(context, initialFilter = filter)
+                                },
+                                onOpenStarred = {
+                                    CloudFilesActivity.launch(context, initialFilter = "STARRED")
+                                },
+                                onOpenTransfers = {
+                                    navigateToTab(KDriveRoute.Transfers)
+                                },
+                                onOpenSettings = {
+                                    navigateToTab(KDriveRoute.Settings)
+                                },
+                                onPreviewFile = { file -> previewFile = file },
+                                onSyncNow = homeViewModel::syncNow,
+                                onCreateFolder = homeViewModel::createFolder,
+                                onUploadUris = { uris -> homeViewModel.uploadFiles(uris) }
+                            )
+                        }
                     }
 
                     composable<KDriveRoute.Watch> {
@@ -407,59 +416,68 @@ fun KDriveAppShell(
                                     onOpenLibrary = { WatchLibraryActivity.launch(context) },
                                     onOpenWatchlist = { WatchlistActivity.launch(context) },
                                     onOpenExtensions = { ExtensionsActivity.launch(context) },
-                                    onOpenDownloads = { DownloadsActivity.launch(context) }
+                                    onOpenDownloads = { DownloadsActivity.launch(context) },
+                                    onOpenSettings = { navigateToTab(KDriveRoute.Settings) }
                                 )
                             }
                         }
                     }
 
                     composable<KDriveRoute.Messages> {
-                        LaunchedEffect(Unit) {
-                            messagesViewModel.refreshChatsIfNeeded()
+                        if (isGuest) {
+                            TelegramRequiredScreen(onLoginClick = onRequestLogin)
+                        } else {
+                            LaunchedEffect(Unit) {
+                                messagesViewModel.refreshChatsIfNeeded()
+                            }
+                            MessagesScreen(
+                                uiState = messagesState,
+                                onSelectSubTab = messagesViewModel::selectSubTab,
+                                onOpenSearch = messagesViewModel::openGlobalSearch,
+                                onCloseSearch = messagesViewModel::closeGlobalSearch,
+                                onSelectSearchFilter = messagesViewModel::selectSearchFilterTab,
+                                onSearchQueryChange = messagesViewModel::updateSearchQuery,
+                                onOpenStory = messagesViewModel::openStory,
+                                onOpenChat = messagesViewModel::openChat,
+                                onToggleDayNight = messagesViewModel::toggleDayNightMode,
+                                onOpenSavedMessages = messagesViewModel::openSavedMessages,
+                                onToggleAnonymousStoryView = messagesViewModel::toggleAnonymousStoryView,
+                                onToggleGhostMode = messagesViewModel::toggleGhostMode,
+                                onTogglePinChat = messagesViewModel::togglePinChat,
+                                onToggleMuteChat = messagesViewModel::toggleMuteChat,
+                                onSelectCustomFolder = messagesViewModel::selectCustomFolder
+                            )
                         }
-                        MessagesScreen(
-                            uiState = messagesState,
-                            onSelectSubTab = messagesViewModel::selectSubTab,
-                            onOpenSearch = messagesViewModel::openGlobalSearch,
-                            onCloseSearch = messagesViewModel::closeGlobalSearch,
-                            onSelectSearchFilter = messagesViewModel::selectSearchFilterTab,
-                            onSearchQueryChange = messagesViewModel::updateSearchQuery,
-                            onOpenStory = messagesViewModel::openStory,
-                            onOpenChat = messagesViewModel::openChat,
-                            onToggleDayNight = messagesViewModel::toggleDayNightMode,
-                            onOpenSavedMessages = messagesViewModel::openSavedMessages,
-                            onToggleAnonymousStoryView = messagesViewModel::toggleAnonymousStoryView,
-                            onToggleGhostMode = messagesViewModel::toggleGhostMode,
-                            onTogglePinChat = messagesViewModel::togglePinChat,
-                            onToggleMuteChat = messagesViewModel::toggleMuteChat,
-                            onSelectCustomFolder = messagesViewModel::selectCustomFolder
-                        )
                     }
 
                     composable<KDriveRoute.Transfers> {
-                        TransfersScreen(
-                            uiState = transfersState,
-                            onSelectTab = transfersViewModel::selectTab,
-                            onToggleSelection = transfersViewModel::toggleSelection,
-                            onSelectAll = transfersViewModel::selectAllInCurrentTab,
-                            onClearSelection = transfersViewModel::clearSelection,
-                            onPause = transfersViewModel::pause,
-                            onResume = transfersViewModel::resume,
-                            onCancel = transfersViewModel::cancel,
-                            onPauseAll = transfersViewModel::pauseAll,
-                            onResumeAll = transfersViewModel::resumeAll,
-                            onClearAllActive = transfersViewModel::clearAllActive,
-                            onClearHistory = transfersViewModel::clearHistory,
-                            onDeleteSingle = transfersViewModel::deleteSingleTransfer,
-                            onDeleteBatch = transfersViewModel::deleteSelectedTransfers,
-                            onOpenFile = { transfer ->
-                                transfersViewModel.openTransferFile(transfer) { cloudFile ->
-                                    previewFile = cloudFile
-                                }
-                            },
-                            onLocateFile = transfersViewModel::locateTransferFile,
-                            onDeleteFromDevice = transfersViewModel::deleteLocalDeviceFile
-                        )
+                        if (isGuest) {
+                            TelegramRequiredScreen(onLoginClick = onRequestLogin)
+                        } else {
+                            TransfersScreen(
+                                uiState = transfersState,
+                                onSelectTab = transfersViewModel::selectTab,
+                                onToggleSelection = transfersViewModel::toggleSelection,
+                                onSelectAll = transfersViewModel::selectAllInCurrentTab,
+                                onClearSelection = transfersViewModel::clearSelection,
+                                onPause = transfersViewModel::pause,
+                                onResume = transfersViewModel::resume,
+                                onCancel = transfersViewModel::cancel,
+                                onPauseAll = transfersViewModel::pauseAll,
+                                onResumeAll = transfersViewModel::resumeAll,
+                                onClearAllActive = transfersViewModel::clearAllActive,
+                                onClearHistory = transfersViewModel::clearHistory,
+                                onDeleteSingle = transfersViewModel::deleteSingleTransfer,
+                                onDeleteBatch = transfersViewModel::deleteSelectedTransfers,
+                                onOpenFile = { transfer ->
+                                    transfersViewModel.openTransferFile(transfer) { cloudFile ->
+                                        previewFile = cloudFile
+                                    }
+                                },
+                                onLocateFile = transfersViewModel::locateTransferFile,
+                                onDeleteFromDevice = transfersViewModel::deleteLocalDeviceFile
+                            )
+                        }
                     }
 
                     composable<KDriveRoute.Settings> {
@@ -473,7 +491,9 @@ fun KDriveAppShell(
                             onOpenChatFolder = { folderId ->
                                 messagesViewModel.selectCustomFolder(folderId)
                                 navigateToTab(KDriveRoute.Messages)
-                            }
+                            },
+                            isGuest = isGuest,
+                            onRequestLogin = onRequestLogin
                         )
                     }
                 }

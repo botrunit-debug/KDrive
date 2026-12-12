@@ -6,10 +6,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
-import androidx.fragment.app.FragmentActivity
+import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModel
@@ -32,7 +33,7 @@ import com.khcloudfile.kdrive.ui.theme.KDriveTheme
 import com.khcloudfile.kdrive.ui.transfers.TransfersViewModel
 import com.khcloudfile.kdrive.ui.watch.WatchViewModel
 
-class MainActivity : FragmentActivity() {
+class MainActivity : AppCompatActivity() {
 
     private val container: KDriveContainer by lazy {
         (application as KDriveApplication).container
@@ -40,6 +41,8 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        KDriveApplication.mainActivity = this
+        runCatching { com.lagradost.cloudstream3.CommonActivity.setActivityInstance(this) }
         enableEdgeToEdge()
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
@@ -58,6 +61,15 @@ class MainActivity : FragmentActivity() {
             val pendingUiState by authViewModel.pendingUiState.collectAsStateWithLifecycle()
             val hasSavedSession by authViewModel.hasSavedSession.collectAsStateWithLifecycle()
             val biometricEnabled by authViewModel.biometricEnabled.collectAsStateWithLifecycle()
+            val guestMode by container.sessionStore.guestMode.collectAsStateWithLifecycle()
+
+            // Once a real Telegram session is ready, guest mode is no longer
+            // needed; leaving it false makes the normal app the default.
+            LaunchedEffect(tdAuthState, guestMode) {
+                if (tdAuthState is TdAuthState.Ready && guestMode) {
+                    container.sessionStore.setGuestMode(false)
+                }
+            }
 
             val lifecycleOwner = LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner, authViewModel) {
@@ -84,7 +96,7 @@ class MainActivity : FragmentActivity() {
                 fontSizeOption = fontSizeOption
             ) {
                 when {
-                    tdAuthState !is TdAuthState.Ready -> {
+                    tdAuthState !is TdAuthState.Ready && !guestMode -> {
                         TelegramLoginScreen(
                             tdAuthState = tdAuthState,
                             uiState = authUiState,
@@ -104,7 +116,8 @@ class MainActivity : FragmentActivity() {
                             onPasswordChange = authViewModel::updatePassword,
                             onSubmitPassword = authViewModel::submitPassword,
                             onRetryInit = authViewModel::retryInitialization,
-                            onConsumeSnackbar = authViewModel::consumeSnackbar
+                            onConsumeSnackbar = authViewModel::consumeSnackbar,
+                            onSkip = { container.sessionStore.setGuestMode(true) }
                         )
                     }
 
@@ -161,12 +174,26 @@ class MainActivity : FragmentActivity() {
                             extensionsViewModel = extensionsViewModel,
                             messagesViewModel = messagesViewModel,
                             transfersViewModel = transfersViewModel,
-                            settingsViewModel = settingsViewModel
+                            settingsViewModel = settingsViewModel,
+                            isGuest = tdAuthState !is TdAuthState.Ready,
+                            onRequestLogin = {
+                                container.sessionStore.setGuestMode(false)
+                            }
                         )
                     }
                 }
             }
         }
+    }
+
+    override fun onDestroy() {
+        if (KDriveApplication.mainActivity === this) KDriveApplication.mainActivity = null
+        runCatching {
+            if (com.lagradost.cloudstream3.CommonActivity.activity === this) {
+                com.lagradost.cloudstream3.CommonActivity.setActivityInstance(null)
+            }
+        }
+        super.onDestroy()
     }
 
     private fun showBiometricPrompt(onSuccess: () -> Unit) {

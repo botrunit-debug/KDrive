@@ -52,7 +52,11 @@ enum class Cs3SourceBackend {
     IPTV_M3U,
     LIBRIVOX,
     RSS_FEED,
-    HTML_SCRAPER
+    HTML_SCRAPER,
+
+    /** A real CloudStream 3 extension: a .cs3 DEX archive loaded by
+     *  [Cs3PluginRuntime] and driven through its MainAPI. */
+    CLOUDSTREAM_PLUGIN
 }
 
 @Serializable
@@ -160,7 +164,8 @@ data class Cs3MediaItem(
     val qualityBadge: String = "HD",
     val plot: String = "",
     val isNsfw: Boolean = false,
-    val headers: Map<String, String> = emptyMap()
+    val headers: Map<String, String> = emptyMap(),
+    val backend: Cs3SourceBackend? = null
 )
 
 data class Cs3HomeSection(

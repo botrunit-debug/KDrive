@@ -132,9 +132,18 @@ class ExtensionsViewModel(
     fun downloadAllInRepo(repoUrl: String) {
         viewModelScope.launch {
             isInstalling.value = true
-            pluginManager.downloadAllInRepo(repoUrl)
+            runCatching { pluginManager.downloadAllInRepo(repoUrl) }
+                .onSuccess { count ->
+                    statusMessage.value = if (count <= 0) {
+                        "No extensions to enable in this repository"
+                    } else {
+                        "Enabled $count extension(s) for Watch tab"
+                    }
+                }
+                .onFailure { err ->
+                    statusMessage.value = err.message ?: "Failed to enable extensions"
+                }
             isInstalling.value = false
-            statusMessage.value = "All repository extensions enabled for Watch tab"
         }
     }
 

@@ -8,7 +8,9 @@ import com.khcloudfile.kdrive.data.stream.Cs3StreamEngine
 import com.khcloudfile.kdrive.data.stream.TdLibLocalProxyServer
 import com.khcloudfile.kdrive.data.stream.cs3.Cs3CatalogRepository
 import com.khcloudfile.kdrive.data.stream.cs3.Cs3ExtractorRegistry
+import com.khcloudfile.kdrive.data.stream.cs3.Cs3PluginBridge
 import com.khcloudfile.kdrive.data.stream.cs3.Cs3PluginManager
+import com.khcloudfile.kdrive.data.stream.cs3.Cs3PluginRuntime
 import com.khcloudfile.kdrive.data.telegram.MessagesRepository
 import com.khcloudfile.kdrive.data.telegram.TdLibManager
 import com.khcloudfile.kdrive.data.telegram.TdlibAuthManager
@@ -34,19 +36,23 @@ class KDriveContainer(context: Context) {
     val localProxyServer: TdLibLocalProxyServer by lazy { TdLibLocalProxyServer(tdLibManager) }
     val cs3Engine: Cs3StreamEngine by lazy { Cs3StreamEngine() }
     val cs3ExtractorRegistry: Cs3ExtractorRegistry by lazy { Cs3ExtractorRegistry(cs3Engine) }
+    val cs3Runtime: Cs3PluginRuntime by lazy { Cs3PluginRuntime(appContext) }
     val cs3PluginManager: Cs3PluginManager by lazy {
         Cs3PluginManager(
             context = appContext,
             cs3Dao = database.cs3Dao(),
-            sessionStore = sessionStore
+            sessionStore = sessionStore,
+            runtime = cs3Runtime
         )
     }
+    val cs3PluginBridge: Cs3PluginBridge by lazy { Cs3PluginBridge(cs3Runtime) }
     val cs3CatalogRepository: Cs3CatalogRepository by lazy {
         Cs3CatalogRepository(
             cs3Dao = database.cs3Dao(),
             pluginManager = cs3PluginManager,
             extractorRegistry = cs3ExtractorRegistry,
-            streamEngine = cs3Engine
+            streamEngine = cs3Engine,
+            pluginBridge = cs3PluginBridge
         )
     }
     val storageRepository: TelegramStorageRepository by lazy {

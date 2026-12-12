@@ -38,7 +38,8 @@ import java.util.zip.ZipInputStream
 class Cs3PluginManager(
     private val context: Context,
     private val cs3Dao: Cs3Dao,
-    private val sessionStore: SecureSessionStore
+    private val sessionStore: SecureSessionStore,
+    val runtime: Cs3PluginRuntime = Cs3PluginRuntime(context)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -61,6 +62,13 @@ class Cs3PluginManager(
     ) { providers, showNsfw ->
         providers.filter { it.isDownloaded && it.isEnabled && (showNsfw || !it.isNsfw) }
     }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    /**
+     * One-shot lookup used on a cold path (e.g. opening a watchlist item right
+     * after process start) where [allProvidersFlow] may not have emitted yet.
+     */
+    suspend fun getProvidersOnce(): List<Cs3ProviderDescriptor> =
+        withContext(Dispatchers.IO) { cs3Dao.getAllExtensionsOnce().map(::toDescriptor) }
 
     val selectedProviderModeFlow: StateFlow<String> = sessionStore.selectedCs3ProviderId
 
@@ -105,38 +113,51 @@ class Cs3PluginManager(
         val target = cs3Dao.getAllExtensionsOnce().firstOrNull { it.id == providerId }
         if (target != null && target.manifestJson.isNotBlank()) {
             val manifest = runCatching { json.decodeFromString<Cs3PluginManifest>(target.manifestJson) }.getOrNull()
-            if (manifest != null && manifest.url.endsWith(".cs3", ignoreCase = true) && manifest.url.startsWith("http")) {
-                // Inspect declarative JSON metadata inside .cs3 archive only (never load DEX bytecode)
-                runCatching {
-                    val bytes = fetchBytes(manifest.url)
-                    if (bytes.isNotEmpty()) {
-                        val parsed = parseBytesToManifests(
-                            fileName = "${manifest.internalName}.cs3",
-                            bytes = bytes
-                        ).firstOrNull()
-                        if (parsed != null) {
-                            val merged = manifest.copy(
-                                description = parsed.description.ifBlank { manifest.description },
-                                version = maxOf(manifest.version, parsed.version),
-                                baseUrl = parsed.baseUrl.ifBlank { manifest.baseUrl },
-                                apiType = if (parsed.baseUrl.isNotBlank() && parsed.baseUrl != "https://archive.org") {
-                                    parsed.apiType
-                                } else manifest.apiType
-                            )
-                            cs3Dao.upsertExtension(
-                                target.copy(
-                                    description = merged.description,
-                                    version = merged.version,
-                                    baseUrl = merged.baseUrl,
-                                    manifestJson = json.encodeToString(merged),
-                                    isDownloaded = true,
-                                    isEnabled = true
-                                )
-                            )
-                            autoSelectProviderIfUnset(providerId)
-                            return@withContext
-                        }
+            if (manifest != null && manifest.isCloudStreamPlugin()) {
+                val pluginUrl = manifest.url.takeIf { it.startsWith("http") }
+                    ?: manifest.url.takeIf { it.isNotBlank() && target.repoUrl.startsWith("http") }
+                        ?.let { runCatching { resolveRelativeUrl(target.repoUrl, it) }.getOrNull() }
+                val bytes = pluginUrl
+                    ?.let { url -> runCatching { fetchBytes(url) }.getOrNull() }
+                    ?.takeIf { it.isNotEmpty() }
+                if (bytes == null) {
+                    error("Could not download ${manifest.name} (${manifest.url})")
+                }
+                if (bytes.isNotEmpty()) {
+                    // Persist the DEX archive, then actually load it: the
+                    // descriptor is only "downloaded" if the plugin registers
+                    // at least one provider.
+                    runtime.install(providerId, bytes)
+                    val apis = runtime.reload(providerId)
+                    if (apis.isEmpty()) {
+                        val failure = runtime.lastError
+                            ?: "Extension ${manifest.name} loaded but exposed no providers"
+                        android.util.Log.e("Cs3PluginManager", failure)
+                        error(failure)
                     }
+                    val parsed = archiveRootManifest(bytes)
+                        ?: runCatching {
+                            parseBytesToManifests(fileName = "${manifest.internalName}.cs3", bytes = bytes)
+                                .firstOrNull()
+                        }.getOrNull()
+                    val merged = manifest.copy(
+                        description = parsed?.description?.ifBlank { manifest.description } ?: manifest.description,
+                        version = maxOf(manifest.version, parsed?.version ?: 1),
+                        baseUrl = parsed?.baseUrl?.ifBlank { manifest.baseUrl } ?: manifest.baseUrl,
+                        apiType = Cs3SourceBackend.CLOUDSTREAM_PLUGIN.name
+                    )
+                    cs3Dao.upsertExtension(
+                        target.copy(
+                            description = merged.description,
+                            version = merged.version,
+                            baseUrl = merged.baseUrl,
+                            manifestJson = json.encodeToString(merged),
+                            isDownloaded = true,
+                            isEnabled = true
+                        )
+                    )
+                    autoSelectProviderIfUnset(providerId)
+                    return@withContext
                 }
             }
         }
@@ -144,14 +165,53 @@ class Cs3PluginManager(
         autoSelectProviderIfUnset(providerId)
     }
 
-    suspend fun downloadAllInRepo(repoUrl: String) = withContext(Dispatchers.IO) {
+    /**
+     * Re-downloads a plugin whose `.cs3` file vanished (app data cleared, an
+     * extension marked downloaded by an older, non-executing build, etc.).
+     * Cheap no-op when the archive is already on disk.
+     */
+    suspend fun ensurePluginInstalled(providerId: String) = withContext(Dispatchers.IO) {
+        if (runtime.hasPluginFile(providerId)) return@withContext
+        val target = cs3Dao.getAllExtensionsOnce().firstOrNull { it.id == providerId }
+            ?: return@withContext
+        if (!target.isDownloaded) return@withContext
+        val manifest = runCatching {
+            json.decodeFromString<Cs3PluginManifest>(target.manifestJson)
+        }.getOrNull() ?: return@withContext
+        if (!manifest.isCloudStreamPlugin()) return@withContext
+        runCatching { downloadExtension(providerId) }
+            .onFailure { err ->
+                android.util.Log.w("Cs3PluginManager", "Reinstalling ${manifest.name} failed", err)
+            }
+    }
+
+    /**
+     * Installs every extension in [repoUrl]. A single broken plugin must not
+     * abort the batch (or escape as an uncaught exception in the ViewModel's
+     * coroutine), so each one is isolated; the number that actually loaded is
+     * returned for the UI message.
+     */
+    suspend fun downloadAllInRepo(repoUrl: String): Int = withContext(Dispatchers.IO) {
         val rows = cs3Dao.getAllExtensionsOnce().filter { it.repoUrl == repoUrl && !it.isDownloaded }
-        rows.forEach { cs3Dao.setExtensionDownloaded(it.id, downloaded = true, enabled = true) }
+        var installed = 0
+        var lastFailure: String? = null
+        rows.forEach { row ->
+            runCatching { downloadExtension(row.id) }
+                .onSuccess { installed++ }
+                .onFailure { err ->
+                    lastFailure = err.message
+                    android.util.Log.w("Cs3PluginManager", "Installing ${row.name} failed", err)
+                }
+        }
         val firstId = rows.firstOrNull()?.id
             ?: cs3Dao.getAllExtensionsOnce().firstOrNull { it.repoUrl == repoUrl && it.isDownloaded }?.id
         if (firstId != null) {
             autoSelectProviderIfUnset(firstId)
         }
+        if (installed == 0 && rows.isNotEmpty() && lastFailure != null) {
+            error(lastFailure ?: "Extensions could not be loaded")
+        }
+        installed
     }
 
     suspend fun setProviderEnabled(providerId: String, enabled: Boolean) {
@@ -165,6 +225,7 @@ class Cs3PluginManager(
 
     suspend fun uninstallExtension(providerId: String) {
         val target = cs3Dao.getAllExtensionsOnce().firstOrNull { it.id == providerId } ?: return
+        runtime.delete(providerId)
         if (target.repoUrl.startsWith("http")) {
             cs3Dao.setExtensionDownloaded(providerId, downloaded = false, enabled = false)
         } else {
@@ -232,10 +293,21 @@ class Cs3PluginManager(
                 )
             )
 
-            val savedEntities = manifests.map { m ->
+            val isDexPlugin = bytes.looksLikeCloudStreamArchive()
+            val pluginManifests = if (isDexPlugin) {
+                val root = archiveRootManifest(bytes) ?: manifests.first()
+                listOf(root.copy(apiType = Cs3SourceBackend.CLOUDSTREAM_PLUGIN.name))
+            } else manifests
+
+            val savedEntities = pluginManifests.map { m ->
                 toEntity(m, repoUrl = repoUrl, isDownloaded = true)
             }
             cs3Dao.upsertExtensions(savedEntities)
+            if (isDexPlugin) {
+                val importedId = savedEntities.first().id
+                runtime.install(importedId, bytes)
+                runtime.reload(importedId)
+            }
             val first = toDescriptor(savedEntities.first())
             sessionStore.setSelectedCs3ProviderId(first.id)
             first
@@ -676,14 +748,26 @@ class Cs3PluginManager(
         val isNsfw = obj.optBoolean("isNsfw", false) ||
             tvTypes.any { it.equals("NSFW", ignoreCase = true) }
 
-        val rawApiType = obj.optString("apiType").ifBlank {
-            when {
-                obj.optString("m3uUrl").isNotBlank() || url.endsWith(".m3u", true) -> Cs3SourceBackend.IPTV_M3U.name
-                obj.optString("rssUrl").isNotBlank() -> Cs3SourceBackend.RSS_FEED.name
-                obj.optString("archiveCollection").isNotBlank() || baseUrl.contains("archive.org", true) -> Cs3SourceBackend.ARCHIVE_ORG.name
-                tvTypes.any { it.equals("Live", ignoreCase = true) } && baseUrl.isBlank() -> Cs3SourceBackend.IPTV_M3U.name
-                baseUrl.startsWith("http") -> Cs3SourceBackend.HTML_SCRAPER.name
-                else -> Cs3SourceBackend.ARCHIVE_ORG.name
+        val declaredApiType = obj.optString("apiType")
+        // A CloudStream repository entry points at a .cs3 DEX archive (and
+        // usually declares apiType=CloudStream3Plugin). That is a REAL plugin,
+        // not a declarative scraper: remember it so the descriptor routes
+        // through Cs3PluginBridge.
+        val isDexPlugin = url.endsWith(".cs3", ignoreCase = true) ||
+            declaredApiType.contains("cloudstream", ignoreCase = true) ||
+            obj.optString("pluginClassName").isNotBlank()
+        val rawApiType = if (isDexPlugin) {
+            Cs3SourceBackend.CLOUDSTREAM_PLUGIN.name
+        } else {
+            declaredApiType.ifBlank {
+                when {
+                    obj.optString("m3uUrl").isNotBlank() || url.endsWith(".m3u", true) -> Cs3SourceBackend.IPTV_M3U.name
+                    obj.optString("rssUrl").isNotBlank() -> Cs3SourceBackend.RSS_FEED.name
+                    obj.optString("archiveCollection").isNotBlank() || baseUrl.contains("archive.org", true) -> Cs3SourceBackend.ARCHIVE_ORG.name
+                    tvTypes.any { it.equals("Live", ignoreCase = true) } && baseUrl.isBlank() -> Cs3SourceBackend.IPTV_M3U.name
+                    baseUrl.startsWith("http") -> Cs3SourceBackend.HTML_SCRAPER.name
+                    else -> Cs3SourceBackend.ARCHIVE_ORG.name
+                }
             }
         }
 
@@ -777,7 +861,12 @@ class Cs3PluginManager(
             .mapNotNull { token -> runCatching { Cs3Category.valueOf(token.trim()) }.getOrNull() }
             .distinct()
             .ifEmpty { listOf(Cs3Category.MOVIES) }
-        val backend = runCatching { Cs3SourceBackend.valueOf(manifest.apiType) }.getOrDefault(Cs3SourceBackend.ARCHIVE_ORG)
+        val backend = if (manifest.isCloudStreamPlugin()) {
+            Cs3SourceBackend.CLOUDSTREAM_PLUGIN
+        } else {
+            runCatching { Cs3SourceBackend.valueOf(manifest.apiType) }
+                .getOrDefault(Cs3SourceBackend.ARCHIVE_ORG)
+        }
 
         return Cs3ProviderDescriptor(
             id = entity.id,
@@ -800,6 +889,53 @@ class Cs3PluginManager(
         )
     }
 
+    private fun Cs3PluginManifest.isCloudStreamPlugin(): Boolean =
+        apiType == Cs3SourceBackend.CLOUDSTREAM_PLUGIN.name ||
+            url.endsWith(".cs3", ignoreCase = true)
+
+    /** A CloudStream plugin archive is a ZIP that carries DEX bytecode. */
+    /**
+     * Reads the top-level `manifest.json` of a real CloudStream `.cs3` archive.
+     * A plugin ZIP can also contain asset JSON files that happen to carry a
+     * `name` field; those must never be mistaken for plugin descriptors.
+     */
+    private fun archiveRootManifest(bytes: ByteArray): Cs3PluginManifest? {
+        if (bytes.size < 4 || bytes[0] != 0x50.toByte() || bytes[1] != 0x4B.toByte()) return null
+        return runCatching {
+            ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
+                var found: Cs3PluginManifest? = null
+                var entry = zis.nextEntry
+                while (entry != null && found == null) {
+                    if (!entry.isDirectory && entry.name.equals("manifest.json", ignoreCase = true)) {
+                        val text = stripBom(zis.readBytes().toString(Charsets.UTF_8)).trim()
+                        found = parseJsonTextToManifests(text, "archive.cs3").firstOrNull()
+                    }
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+                found
+            }
+        }.getOrNull()
+    }
+
+    private fun ByteArray.looksLikeCloudStreamArchive(): Boolean {
+        if (size < 4 || this[0] != 0x50.toByte() || this[1] != 0x4B.toByte()) return false
+        return runCatching {
+            ZipInputStream(ByteArrayInputStream(this)).use { zip ->
+                var entry = zip.nextEntry
+                while (entry != null) {
+                    if (!entry.isDirectory &&
+                        (entry.name.endsWith(".dex", ignoreCase = true) ||
+                            entry.name.equals("manifest.json", ignoreCase = true))
+                    ) return@use true
+                    zip.closeEntry()
+                    entry = zip.nextEntry
+                }
+                false
+            }
+        }.getOrDefault(false)
+    }
+
     private fun stripBom(text: String): String = text.trimStart('\uFEFF')
 
     private fun fetchText(url: String): String {
@@ -814,14 +950,25 @@ class Cs3PluginManager(
     }
 
     private fun fetchBytes(url: String): ByteArray {
+        // Plugins are DEX archives of a few MB; the repo-JSON timeouts are too
+        // tight for a slow mobile connection.
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", "KDrive-CS3/1.4 (Android)")
             .build()
-        return httpClient.newCall(req).execute().use { resp ->
+        return downloadClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) return ByteArray(0)
             resp.body?.bytes() ?: ByteArray(0)
         }
+    }
+
+    private val downloadClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(120, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .build()
     }
 
     private fun resolveFileName(uri: Uri): String {

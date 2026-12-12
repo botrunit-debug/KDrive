@@ -33,7 +33,8 @@ class Cs3CatalogRepository(
     private val cs3Dao: Cs3Dao,
     private val pluginManager: Cs3PluginManager,
     private val extractorRegistry: Cs3ExtractorRegistry,
-    private val streamEngine: Cs3StreamEngine
+    private val streamEngine: Cs3StreamEngine,
+    private val pluginBridge: Cs3PluginBridge
 ) {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
@@ -42,6 +43,10 @@ class Cs3CatalogRepository(
         .build()
 
     private val feedCache = ConcurrentHashMap<String, Cs3FeedResult>()
+
+    private suspend fun providerFor(item: Cs3MediaItem): Cs3ProviderDescriptor? =
+        pluginManager.allProvidersFlow.value.firstOrNull { it.id == item.providerId }
+            ?: pluginManager.getProvidersOnce().firstOrNull { it.id == item.providerId }
 
     val watchlistFlow: Flow<List<WatchlistEntity>> = cs3Dao.observeWatchlist()
     val watchHistoryFlow: Flow<List<WatchHistoryEntity>> = cs3Dao.observeWatchHistory()
@@ -66,6 +71,10 @@ class Cs3CatalogRepository(
 
         runCatching {
             val result = when (provider.backend) {
+                Cs3SourceBackend.CLOUDSTREAM_PLUGIN -> {
+                    pluginManager.ensurePluginInstalled(provider.id)
+                    pluginBridge.homeFeed(provider, category, includeNsfw)
+                }
                 Cs3SourceBackend.IPTV_M3U -> loadIptvFeed(provider, category)
                 Cs3SourceBackend.LIBRIVOX -> loadLibriVoxAndAudioFeed(provider, category)
                 Cs3SourceBackend.RSS_FEED -> loadRssFeed(provider, category)
@@ -109,6 +118,12 @@ class Cs3CatalogRepository(
     suspend fun loadMediaDetail(item: Cs3MediaItem): Result<Cs3MediaDetail> = withContext(Dispatchers.IO) {
         runCatching {
             val isSaved = cs3Dao.isInWatchlist(item.id)
+            val provider = providerFor(item)
+            if (provider?.backend == Cs3SourceBackend.CLOUDSTREAM_PLUGIN) {
+                pluginManager.ensurePluginInstalled(provider.id)
+                return@runCatching pluginBridge.loadDetail(provider, item)
+                    .copy(isInWatchlist = isSaved)
+            }
             val episodes = when {
                 item.directStreamUrl.isNotBlank() -> {
                     listOf(
@@ -188,6 +203,18 @@ class Cs3CatalogRepository(
                     combined
                 } else {
                     preServers
+                }
+            } else if (providerFor(item)?.backend == Cs3SourceBackend.CLOUDSTREAM_PLUGIN) {
+                val provider = providerFor(item)
+                val dataUrl = episode.networkUrl?.takeIf { it.isNotBlank() } ?: item.pageUrl
+                if (provider == null) emptyList()
+                else {
+                    pluginManager.ensurePluginInstalled(provider.id)
+                    pluginBridge.loadServers(
+                        providerId = provider.id,
+                        dataUrl = dataUrl,
+                        referer = item.headers["Referer"] ?: item.pageUrl
+                    )
                 }
             } else {
                 val urlToScrape = episode.networkUrl?.takeIf { it.isNotBlank() } ?: item.pageUrl
@@ -758,12 +785,16 @@ class Cs3CatalogRepository(
         return Cs3FeedResult(deduped.take(5), sections)
     }
 
-    private fun searchSingleProvider(
+    private suspend fun searchSingleProvider(
         provider: Cs3ProviderDescriptor,
         query: String,
         includeNsfw: Boolean
     ): List<Cs3MediaItem> {
         if (provider.isNsfw && !includeNsfw) return emptyList()
+        if (provider.backend == Cs3SourceBackend.CLOUDSTREAM_PLUGIN) {
+            pluginManager.ensurePluginInstalled(provider.id)
+            return pluginBridge.search(provider, query, includeNsfw)
+        }
         return when (provider.backend) {
             Cs3SourceBackend.IPTV_M3U -> {
                 val url = provider.manifest.m3uUrl.ifBlank { "https://iptv-org.github.io/iptv/categories/movies.m3u" }
@@ -807,6 +838,8 @@ class Cs3CatalogRepository(
                         .sections.flatMap { it.items }
                 } else emptyList()
             }
+            Cs3SourceBackend.CLOUDSTREAM_PLUGIN -> emptyList()
+
             Cs3SourceBackend.ARCHIVE_ORG -> {
                 queryArchiveOrg(
                     provider = provider,

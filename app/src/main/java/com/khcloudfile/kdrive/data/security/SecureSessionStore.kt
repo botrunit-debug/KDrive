@@ -147,6 +147,11 @@ class SecureSessionStore(context: Context) {
     private val _hasValidSession = MutableStateFlow(prefs.getBoolean(KEY_HAS_VALID_SESSION, false))
     val hasValidSession: StateFlow<Boolean> = _hasValidSession.asStateFlow()
 
+    /** True when the user chose "Skip" on the login screen and is browsing
+     *  as a guest. Telegram-backed screens stay locked until they log in. */
+    private val _guestMode = MutableStateFlow(prefs.getBoolean(KEY_GUEST_MODE, false))
+    val guestMode: StateFlow<Boolean> = _guestMode.asStateFlow()
+
     private val _showNsfwContent = MutableStateFlow(prefs.getBoolean(KEY_SHOW_NSFW_CONTENT, false))
     val showNsfwContent: StateFlow<Boolean> = _showNsfwContent.asStateFlow()
 
@@ -476,6 +481,11 @@ class SecureSessionStore(context: Context) {
         _hasValidSession.value = valid
     }
 
+    fun setGuestMode(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_GUEST_MODE, enabled).apply()
+        _guestMode.value = enabled
+    }
+
     fun setShowNsfwContent(enabled: Boolean) {
         prefs.edit().putBoolean(KEY_SHOW_NSFW_CONTENT, enabled).apply()
         _showNsfwContent.value = enabled
@@ -589,6 +599,7 @@ class SecureSessionStore(context: Context) {
         private const val KEY_POWER_SAVING_NO_ANIM = "power_saving_no_anim"
         private const val KEY_LAST_SEEN_PRIVACY = "last_seen_privacy"
         private const val KEY_HAS_VALID_SESSION = "tdlib_has_valid_session"
+        private const val KEY_GUEST_MODE = "guest_mode"
         private const val KEY_CUSTOM_API_ID = "custom_telegram_api_id"
         private const val KEY_CUSTOM_API_HASH = "custom_telegram_api_hash"
         private const val KEY_SHOW_NSFW_CONTENT = "show_nsfw_content"
